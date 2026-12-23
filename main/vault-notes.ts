@@ -3,8 +3,9 @@
  * 24), from the pages the index keeps. A page is the agent's when its header carries `memory-id`
  * (or `x-openwaggle-id` in the earlier layout) and it lies in the set's agent folder, however it
  * was renamed or moved there; it reads as the agent's note. Every other page reads as a page the
- * user wrote: read-only (`readOnly: true`), its file name as its text, the page as its details,
- * and its path inside the vault as its ID. When two pages carry one ID, the first by path keeps it.
+ * user wrote: read-only (`readOnly: true`), its file name as its text, its text without heading
+ * markers as its details (`page-details.ts`), and its path inside the vault as its ID. When two
+ * pages carry one ID, the first by path keeps it.
  */
 import type {
   MemoryNoteExpiryFilter,
@@ -13,6 +14,7 @@ import type {
 } from '@openwaggle/extension-sdk'
 import { noteTextAsOneLine } from '../shared/agent-page.ts'
 import { agentHolds, scopeHolds, type VaultLayout } from '../shared/layout.ts'
+import { userPageDetails } from '../shared/page-details.ts'
 import { pageTitle } from '../shared/page-names.ts'
 import { obsidianOpenUrl } from '../shared/open-url.ts'
 import type { IndexedPage } from './vault-index.ts'
@@ -117,7 +119,7 @@ export function byExpiry(
   return notes.filter((held) => isExpired(held.note, now) === expired)
 }
 
-/** The whole notes: a user page's details are its text, read from the index. */
+/** The whole notes: a user page's details are its text, read from the index (`page-details.ts`). */
 export async function withPageText(
   notes: readonly VaultNote[],
   bodiesOf: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>,
@@ -126,8 +128,8 @@ export async function withPageText(
   const bodies = userPaths.length === 0 ? new Map<string, string>() : await bodiesOf(userPaths)
   return notes.map((held) => {
     if (held.owner === 'agent') return held.note
-    const body = bodies.get(held.page.path)?.trim() ?? ''
-    const note: MemoryProviderReadNote = body === '' ? held.note : { ...held.note, details: body }
+    const details = userPageDetails(held.note.text, bodies.get(held.page.path) ?? '')
+    const note: MemoryProviderReadNote = details === '' ? held.note : { ...held.note, details }
     return note
   })
 }

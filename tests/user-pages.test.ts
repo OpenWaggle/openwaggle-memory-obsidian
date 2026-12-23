@@ -29,7 +29,7 @@ describe('the provider reads every page of the vault (decision 24)', () => {
     expect(notes).toHaveLength(2)
     expect(notes.find((note) => note.id === 'Travel.md')).toMatchObject({
       text: 'Travel',
-      details: '# Trips\nWindow seat on day flights.',
+      details: 'Trips\nWindow seat on day flights.',
       load: 'on-demand',
       generatedBy: 'user',
       readOnly: true,
@@ -40,6 +40,23 @@ describe('the provider reads every page of the vault (decision 24)', () => {
       folder: 'Health',
       readOnly: true,
     })
+  })
+
+  it('reads the title as the text, and the page without front matter or heading markers as details', async () => {
+    const vault = await vaultWith()
+    await vault.write('Alice.md', '---\ntags: [person]\n---\n# Alice\nperson\n')
+    await vault.write(
+      'Always rules.md',
+      '---\nopenwaggle: always\n---\n# Always rules\n\nBe kind\n',
+    )
+
+    expect(await vault.list()).toMatchObject([
+      { id: 'Alice.md', text: 'Alice', details: 'person' },
+      { id: 'Always rules.md', text: 'Always rules', details: 'Be kind', load: 'always' },
+    ])
+    const [found] = await vault.search('kind')
+    expect(found?.note).toMatchObject({ text: 'Always rules', details: 'Be kind' })
+    expect(found?.passage).toBe('# Always rules\n\nBe kind')
   })
 
   it('never reads .obsidian, .trash, hidden or left-out folders, or pages marked never', async () => {

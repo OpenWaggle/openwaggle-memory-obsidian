@@ -29,6 +29,7 @@
     "shared/frontmatter-edit.ts",
     "shared/layout.ts",
     "shared/open-url.ts",
+    "shared/page-details.ts",
     "shared/page-file.ts",
     "shared/page-names.ts",
     "shared/page-pin.ts",

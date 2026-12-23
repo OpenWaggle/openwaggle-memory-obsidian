@@ -48,8 +48,11 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
 
 ### The person's pages
 
-- Every other page is the person's: a read-only note whose text is the file name and whose details
-  are the page. Its ID is its path in the vault, so it stays the same while the page stays where it
+- Every other page is the person's: a read-only note whose text is the page's title, its file
+  name. Its details are the page's text after the front matter, with the `#` markers of headings
+  removed and a first heading that repeats the title left out, so Settings and `search_notes`
+  don't show a heading and its paragraph as one line of Markdown. A search result adds the
+  passage that matched, as written. Its ID is its path in the vault, so it stays the same while the page stays where it
   is, and renaming or moving the page gives it a new one.
 - The one change made to a person's page is its pin. Pin and Unpin set or clear `openwaggle:
   always` and change nothing else: other keys, comments, quoting, line endings (CRLF stays CRLF) and

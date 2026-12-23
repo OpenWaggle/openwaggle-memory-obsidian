@@ -105,8 +105,12 @@ when it still has the name the agent gave it.
 
 ### On your pages
 
-Your page's ID is its path in the vault, so renaming or moving it gives it a new ID. Its text is
-the file name and its details are the page.
+Your page's ID is its path in the vault, so renaming or moving it gives it a new ID. In Settings >
+Memory and in search results, its text is the page's title (the file name). Its details are the
+page's text without the front matter and without the `#` markers of headings, so a heading and the
+line under it don't run together as `# Alice person`. A first heading that only repeats the title
+is left out, and code blocks stay as written. OpenWaggle shows the start of a long page. A search
+result also shows the passage that matched, as written.
 
 ### Project notes
 
@@ -154,6 +158,7 @@ asks you before the agent saves a note.
   the model is unavailable, search uses words only.
 - **Links:** each note links to `obsidian://open?vault=<vault>&file=<page>`. The manifest declares
   `"openUrlSchemes": ["obsidian"]`, so OpenWaggle asks you once before it opens Obsidian links.
+  OpenWaggle accepts only schemes on its reviewed allow list, which includes `obsidian`.
 
 ## Known limits
 
