@@ -1,0 +1,127 @@
+/**
+ * Where things are in the user's vault (OpenWaggle #622, decision 24), as paths relative to the
+ * vault's root with `/` between names. The agent writes its own pages in the agent folder
+ * (`OpenWaggle/` by default); each project's notes live in `<agent folder>/Projects/<project
+ * name>/`. The rules here are pure: what a walk of the vault never enters, which pages a set of
+ * notes holds, and which of those are the agent's.
+ *
+ * Names are compared without letter case, as the file systems of macOS and Windows compare them.
+ */
+import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
+import type { VaultSettings } from './settings.ts'
+
+/** Obsidian's own settings and its trash, always left out; so is every hidden folder. */
+export const ALWAYS_LEFT_OUT = ['.obsidian', '.trash'] as const
+export const PROJECTS_FOLDER = 'Projects'
+
+export interface VaultLayout {
+  readonly agentFolder: string
+  /** `<agent folder>/Projects`: every project's folder lies in it. */
+  readonly projectsRoot: string
+  /** The folder of a project's notes, by its path; null for a project not given one yet. */
+  readonly projectFolderOf: (projectPath: string) => string | null
+  /** Folders the user left out, which the walk never enters. */
+  readonly excludedFolders: readonly string[]
+}
+
+function folded(path: string) {
+  return path.toLowerCase()
+}
+
+/** Whether `path` is `folder` or lies inside it; the vault's root (`''`) holds every path. */
+export function isWithin(path: string, folder: string) {
+  if (folder === '') return true
+  const inner = folded(path)
+  const outer = folded(folder)
+  return inner === outer || inner.startsWith(`${outer}/`)
+}
+
+function overlaps(left: string, right: string) {
+  return isWithin(left, right) || isWithin(right, left)
+}
+
+/**
+ * The layout the settings and the known project folders (`projectFolders`, project path to the
+ * name of its folder under `Projects/`) describe. A left-out folder that holds the agent's folder,
+ * or lies in it, is ignored: the agent always reads the pages it writes.
+ */
+export function vaultLayout(
+  settings: VaultSettings,
+  projectFolders: ReadonlyMap<string, string> = new Map(),
+) {
+  const { agentFolder } = settings
+  const projectsRoot = `${agentFolder}/${PROJECTS_FOLDER}`
+  const layout: VaultLayout = {
+    agentFolder,
+    projectsRoot,
+    projectFolderOf: (projectPath) => {
+      const name = projectFolders.get(projectPath)
+      return name === undefined ? null : `${projectsRoot}/${name}`
+    },
+    excludedFolders: settings.excludedFolders.filter((folder) => !overlaps(folder, agentFolder)),
+  }
+  return layout
+}
+
+/** Whether a folder's name keeps the walk out: hidden ones, Obsidian's own among them. */
+export function isHiddenName(name: string) {
+  return name.startsWith('.')
+}
+
+/** Whether the walk leaves this folder out: hidden ones, Obsidian's own, and the user's choices. */
+export function isFolderLeftOut(layout: VaultLayout, folder: string) {
+  const name = folder.slice(folder.lastIndexOf('/') + 1)
+  if (isHiddenName(name)) return true
+  return layout.excludedFolders.some((excluded) => isWithin(folder, excluded))
+}
+
+/** Whether a page at `path` lies in a folder the walk leaves out. */
+export function isPageLeftOut(layout: VaultLayout, path: string) {
+  const parts = path.split('/')
+  return parts
+    .slice(0, -1)
+    .some((_part, index) => isFolderLeftOut(layout, parts.slice(0, index + 1).join('/')))
+}
+
+/**
+ * Whether one set of notes holds the page at `path`. A project's set is its folder. Personal notes
+ * are the rest of the vault, without any project's folder, so a Chat never searches project notes
+ * and a project searches only its own (decision 24).
+ */
+export function scopeHolds(layout: VaultLayout, scope: MemoryProviderScope, path: string) {
+  if (scope.kind === 'project') {
+    const folder = layout.projectFolderOf(scope.projectPath)
+    return folder !== null && isWithin(path, folder)
+  }
+  return !isWithin(path, layout.projectsRoot)
+}
+
+/** The folder a set's new agent pages go in; null for a project not given a folder yet. */
+export function agentFolderOf(layout: VaultLayout, scope: MemoryProviderScope) {
+  return scope.kind === 'project' ? layout.projectFolderOf(scope.projectPath) : layout.agentFolder
+}
+
+/** Whether a page at `path` with the agent's mark is one of the agent's pages in this set. */
+export function agentHolds(layout: VaultLayout, scope: MemoryProviderScope, path: string) {
+  const folder = agentFolderOf(layout, scope)
+  return folder !== null && scopeHolds(layout, scope, path) && isWithin(path, folder)
+}
+
+/** Which part of the vault a set searches: inside one folder, outside others. */
+export interface ScopeFolders {
+  readonly within: string | null
+  readonly outside: readonly string[]
+}
+
+/** The folder parts that `scopeHolds` uses, for a query that filters by path. */
+export function scopeFolders(layout: VaultLayout, scope: MemoryProviderScope) {
+  if (scope.kind === 'project') {
+    const folders: ScopeFolders = {
+      within: layout.projectFolderOf(scope.projectPath) ?? `${layout.projectsRoot}/\u0000`,
+      outside: [],
+    }
+    return folders
+  }
+  const folders: ScopeFolders = { within: null, outside: [layout.projectsRoot] }
+  return folders
+}

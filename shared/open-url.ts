@@ -1,0 +1,20 @@
+/**
+ * The link that opens a page in Obsidian: `obsidian://open?vault=<name>&file=<path>`, the vault
+ * named by its folder's name and the page by its path inside the vault without `.md`.
+ *
+ * The manifest declares `"openUrlSchemes": ["obsidian"]` (decision 24, amended 2026-12-23), so
+ * OpenWaggle opens the link in Obsidian once the user allows the scheme for this extension. A Host
+ * without `openUrlSchemes` keeps only `https:` links and shows the note without one.
+ */
+const PAGE_EXTENSION = /\.md$/iu
+
+export function obsidianOpenUrl(vaultName: string, pagePath: string) {
+  const file = pagePath.replace(PAGE_EXTENSION, '')
+  return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(file)}`
+}
+
+/** The vault's name as Obsidian shows it: its folder's name. */
+export function vaultNameOf(vaultRoot: string) {
+  const parts = vaultRoot.split(/[\\/]/u).filter((part) => part !== '')
+  return parts[parts.length - 1] ?? vaultRoot
+}
