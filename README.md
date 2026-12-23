@@ -1,2 +1,197 @@
-# openwaggle-memory-obsidian
-OpenWaggle Memory provider that keeps notes in your Obsidian vault (an OpenWaggle extension)
+# Obsidian Vault Memory for OpenWaggle
+
+`@openwaggle/memory-obsidian` is an [OpenWaggle](https://openwaggle.ai) extension that gives
+OpenWaggle's Memory your existing Obsidian vault. It adds a Memory provider, **Obsidian vault**,
+which you turn on in **Settings > Memory**.
+
+- Every Markdown page of the vault can be found with `search_notes`. A result is the page's title
+  and the passage that matched.
+- Pages marked `openwaggle: always` load at the start of every Session. **Pin** and **Unpin** in
+  Settings > Memory set or clear that mark.
+- The agent writes, corrects and removes only its own pages, in an `OpenWaggle/` folder at the top
+  of the vault. Your pages are read-only to it.
+- OpenWaggle reads the files directly, so Obsidian doesn't need to be running, and no Obsidian
+  plugin is needed.
+
+It is built only on the public
+[`@openwaggle/extension-sdk`](https://openwaggle.ai/docs/packages/extension-sdk/) (OpenWaggle ADR
+0097): its Memory provider contract, Host-managed SQLite (`sdk.sqlite`) and the local embedding
+model (`sdk.embeddings`).
+
+## Install
+
+The extension needs an OpenWaggle with extension Memory providers (SDK 0.4.0 or later).
+
+### From a folder
+
+```bash
+bun install
+bun run sdk        # until SDK 0.4.0 is on npm, see "Building" below
+bun install
+bun run build      # writes dist/main.mjs and dist/settings.js
+```
+
+Then either:
+
+- In OpenWaggle, open **Settings > Extensions > Install > Folder…** and pick this folder.
+- Or run `openwaggle extensions install /path/to/openwaggle-memory-obsidian`.
+
+Install it for every project, as both do by default: Settings > Memory lists the providers of
+global extensions only. A folder install runs from the folder, so after an edit, build again and
+click **Refresh**.
+
+### From npm
+
+Not published yet. Once it is: **Settings > Extensions > Install > npm**, `@openwaggle/memory-obsidian`.
+
+## Set it up
+
+1. Open **Settings > Memory** and turn on **Obsidian vault**. Its settings show below it.
+2. Under **Vault folder**, enter the full path of your vault's folder, such as
+   `/Users/you/Documents/My Vault`. On an OpenWaggle that has the SDK's folder picker, **Choose…**
+   fills it in.
+3. Optionally, change the folder the agent writes in (`OpenWaggle` by default), and list the
+   folders Memory leaves out, one per line.
+4. Click **Save**. To have the agent save new notes in the vault, choose **Obsidian vault** as
+   where new notes go.
+
+## Front matter keys
+
+### On any page
+
+| Key | Value | Effect |
+| --- | --- | --- |
+| `openwaggle` | `always` | The page loads in full at the start of every Session. Pin and Unpin in Settings set and clear it, changing only this line. |
+| `openwaggle` | `never` | The page is never read, searched or loaded. |
+
+Any other value, or no `openwaggle` key, leaves the page to search.
+
+### On the agent's pages
+
+The agent's pages keep the fields of OpenWaggle's built-in store, Comb (an Open
+Knowledge Format 0.3 concept). The note's details are the page's text.
+
+| Key | Meaning |
+| --- | --- |
+| `type: Note` | An OKF concept |
+| `description` | The note, one line |
+| `generated.by`, `generated.at` | Who wrote the note (`openwaggle/agent`, or `human:user` for a note you wrote in Settings) and when it was last saved |
+| `verified.by`, `verified.at` | When you confirmed the note |
+| `x-openwaggle-id` | The note's ID. It marks the page as the agent's |
+| `x-openwaggle-created` | When the note was first saved |
+| `x-openwaggle-expires` | When the note stops applying |
+| `x-openwaggle-source-session` | The Session that saved it |
+| `x-openwaggle-imported-from` | The file it was imported from |
+| `status` | OKF's status. `deprecated`, or any value other than `stable` or `draft`, hides the note |
+
+A page is the agent's while it carries `x-openwaggle-id` **and** lies in the agent's folder. You can
+rename it or move it to another folder inside the agent's folder and it stays the agent's. If you move
+it out, it becomes your page, read-only to the agent. Keys you or Obsidian add to the agent's pages
+are kept when the agent rewrites them.
+
+The agent names its pages after the note (`OpenWaggle/Answers in Spanish.md`). Characters a file
+name or an Obsidian link can't hold are removed, the name is cut at about 60 characters, and a
+number follows it when another page has the name. A correction replaces the page, and renames it
+when it still has the name the agent gave it.
+
+### Project notes
+
+A project's notes live in `OpenWaggle/Projects/<project folder name>/`. A project's Sessions search
+your vault and that folder. Chats leave out every project's folder, and so do other projects. Two
+projects whose folders share a name get `app` and `app 2`.
+
+## Privacy: what is read
+
+**Read and searchable**: every `.md` file in the vault, including private pages, until you leave
+their folder out or mark the page `openwaggle: never`.
+
+**Never read**:
+
+- `.obsidian/`, `.trash/` and every other hidden folder (a name starting with `.`)
+- folders you leave out in the settings
+- pages marked `openwaggle: never`
+- files that aren't `.md`, files over 2 MB, and anything reached through a symbolic link, so
+  nothing outside the vault is read
+
+**Written**: only the agent's own pages, in its folder. On your pages the only change is the
+`openwaggle: always` line, when you pin or unpin one. While that line is written, the page's earlier
+text is kept in OpenWaggle's data folder, and it is put back if the write fails.
+
+**Kept outside the vault**: the search index, with the text of the pages it read and their
+embeddings, is in OpenWaggle's data folder (`sdk.sqlite`), never in the vault. Choosing another
+vault empties it. Meaning search uses OpenWaggle's local embedding model, so page text never leaves
+your computer. OpenWaggle removes secrets (API keys, tokens) from what the provider returns before
+the model sees it. The files themselves stay as they are.
+
+Notes from this provider count as outside content (ADR 0088): after a Run reads one, OpenWaggle
+asks you before the agent saves a note.
+
+## How it works
+
+- **Index:** at the start of an operation the provider walks the vault and reads again only the
+  pages whose size or modification time changed. A watcher (`fs.watch`, recursive) tells OpenWaggle
+  about changes made outside it (`sdk.memory.notifyChanged`), and lets an operation skip the walk
+  while nothing changed. The vault is walked at least once a minute anyway, since watchers can miss
+  changes on synced and network folders.
+- **Word search:** SQLite FTS5 over passages of each page, ranked by BM25 with the title counting
+  more. Pages that match every word come first.
+- **Meaning search:** when OpenWaggle's local model is ready, passages are embedded in the
+  background and joined with the word results by reciprocal rank fusion. Until then, and whenever
+  the model is unavailable, search uses words only.
+- **Links:** each note links to `obsidian://open?vault=<vault>&file=<page>`. The manifest declares
+  `"openUrlSchemes": ["obsidian"]`, so OpenWaggle asks you once before it opens Obsidian links.
+
+## Building
+
+```bash
+bun run sdk          # build @openwaggle/extension-sdk from an OpenWaggle checkout into .sdk/
+bun install
+bun run check        # format, lint, typecheck, build, tests, Node smoke test
+```
+
+> **TODO (SDK 0.4.0):** the SDK contract this extension uses is not on npm yet, so
+> `package.json` depends on `file:./.sdk/extension-sdk`, which `bun run sdk` builds from an
+> OpenWaggle checkout (`$OPENWAGGLE_REPO`, or `../OpenWaggle`). The checkout itself is left
+> unchanged. Once 0.4.0 is published, depend on `"@openwaggle/extension-sdk": "^0.4.0"` and delete
+> `scripts/build-local-sdk.ts` and the CI checkout.
+
+| Script | What it does |
+| --- | --- |
+| `bun run build` | Bundles `main/activate.ts` into `dist/main.mjs` (Node) and `settings/vault-settings.ts` into `dist/settings.js` (the settings frame) |
+| `bun run test` | Builds, then runs `bun test`. It includes the SDK's `runMemoryProviderContractTests` on a temporary vault |
+| `bun run smoke` | Loads `dist/main.mjs` in Node, as OpenWaggle's main process does, and runs it over a temporary vault |
+| `bun run check` | Everything CI runs |
+
+### Hidden QA (OpenWaggle developers)
+
+A hidden QA app (`bun run dev:debug`) runs a `trusted.main` module only from a folder listed in
+`OPENWAGGLE_AUTOMATION_TRUSTED_MAIN` (ADR 0102):
+
+```bash
+OPENWAGGLE_AUTOMATION_FIRST_PARTY_EXTENSIONS=1 \
+OPENWAGGLE_AUTOMATION_TRUSTED_MAIN=/path/to/openwaggle-memory-obsidian \
+  bun run dev:debug
+```
+
+Then install it from the DevTools endpoint:
+
+```js
+await window.api.installExtension({
+  source: '/path/to/openwaggle-memory-obsidian',
+  scope: { kind: 'global' },
+})
+```
+
+## Layout
+
+| Folder | Holds |
+| --- | --- |
+| `main/` | The `trusted.main` module: the provider, the vault files, the index, search, the watcher |
+| `settings/` | The settings section shown in Settings > Memory |
+| `shared/` | Page format, names, layout rules, settings and the database schema, used by both |
+| `tests/` | `bun test` suites and their support |
+| `scripts/` | Build, local SDK build and the Node smoke test |
+
+## License
+
+MIT

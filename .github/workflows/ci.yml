@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # TODO(sdk-0.4.0): drop the OpenWaggle checkout and the SDK build once
+      # @openwaggle/extension-sdk 0.4.0 is on npm.
+      OPENWAGGLE_REPO: ${{ github.workspace }}/.openwaggle-src
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the OpenWaggle SDK source
+        uses: actions/checkout@v4
+        with:
+          repository: OpenWaggle/OpenWaggle
+          ref: main
+          path: .openwaggle-src
+          sparse-checkout: |
+            packages/extension-sdk
+            tsconfig.package.base.json
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the local SDK
+        run: bun run sdk
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Check
+        run: bun run check
