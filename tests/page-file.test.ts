@@ -31,7 +31,7 @@ describe('reading a vault page (decision 24)', () => {
     expect(readVaultPage(content, FILE_TIMES)).toEqual({ kind: 'never' })
   })
 
-  it('reads a header that does not parse as part of nothing, keeping the text and the error codes', () => {
+  it('reads a page whose header does not parse as plain text, with the error codes', () => {
     const reading = readVaultPage('---\ntitle: [unclosed\n---\nThe text.', FILE_TIMES)
 
     expect(reading).toMatchObject({ kind: 'page', load: 'on-demand', body: 'The text.' })

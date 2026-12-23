@@ -1,39 +1,67 @@
 /**
- * One of the agent's own pages in the vault (OpenWaggle #622, decision 24). The header keeps
- * Comb's fields (OpenWaggle ADR 0085, an Open Knowledge Format 0.3 concept): `type: Note`,
- * `description` (the note's one line), `generated` (who wrote it and when), `verified` once the
- * user confirmed it, and OpenWaggle's own fields as flat `x-openwaggle-*` keys. The body holds the
- * note's details. Pinning uses the vault's one rule, `openwaggle: always`, instead of Comb's
- * `x-openwaggle-load`.
+ * One of the agent's own pages in the vault, laid out for Obsidian (OpenWaggle #622, decision 24,
+ * amended 2026-12-18; see docs/decisions/0001-page-layout.md). The note's text is the page's first
+ * line and its details follow after a blank line, so the page reads as the note. The header holds
+ * flat `memory-*` properties, short enough that Obsidian's Properties labels tell them apart, and
+ * nothing nested:
  *
- * `x-openwaggle-id` marks the page as the agent's; where the page lies decides whether it is
- * (`layout.ts`), so renaming or moving it inside the agent's folder keeps it the agent's.
+ * - `memory-id`, which marks the page as the agent's inside its folder;
+ * - `memory-saved`, when the note was last saved, and `memory-created` only when it was made in
+ *   another minute;
+ * - `memory-author: user` only for a note the person wrote in Settings;
+ * - `memory-confirmed` and `memory-expires` only when set, and `memory-source` (the Session it was
+ *   saved from) when there is one;
+ * - `memory-imported-from`, the other tool's file, only for a note the person imported;
+ * - `memory-environment`, kept as the page has it (the SDK's write note carries no environment);
+ * - `openwaggle: always` when the note is pinned.
  *
- * Another tool, or the person in Obsidian, may add keys. A rewrite keeps them (OKF §4.1) and
- * changes only OpenWaggle's own values. OKF's `status` is read: a page that is `deprecated`, or has
- * a status outside OKF's list, is retired and never listed (§5.4).
+ * Times are local `YYYY-MM-DDTHH:mm`, the one form Obsidian infers as a date and time, so a page
+ * keeps them to the minute. Pages written before carry Comb's header with `x-openwaggle-id`; they
+ * still read (`readEarlierAgentPage`), and a correction or a pin rewrites them in this layout,
+ * keeping every key the person or Obsidian added.
  */
-import type { MemoryProviderWriteNote } from '@openwaggle/extension-sdk'
-import { stringify } from 'yaml'
-import { editFrontmatter, type FrontmatterEdit } from './frontmatter-edit.ts'
+import type { MemoryNoteLoadKind, MemoryProviderWriteNote } from '@openwaggle/extension-sdk'
+import { editFrontmatter, type FrontmatterEdit, scalarText } from './frontmatter-edit.ts'
 import { ALWAYS, LOAD_PROPERTY, pinEdit } from './page-pin.ts'
 import { frontmatterValue, splitFrontmatter } from './yaml-header.ts'
 
 /** The agent's note as a page holds it: the write note OpenWaggle saved. */
 export type AgentNote = MemoryProviderWriteNote
 
-export const AGENT_PAGE_ID = 'x-openwaggle-id'
-export const COMB_NOTE_TYPE = 'Note'
+export const AGENT_PAGE_ID = 'memory-id'
+/** The ID key of agent pages in the earlier layout, with Comb's fields. */
+export const EARLIER_AGENT_PAGE_ID = 'x-openwaggle-id'
+const SAVED = 'memory-saved'
+const CREATED = 'memory-created'
+const AUTHOR = 'memory-author'
+const CONFIRMED = 'memory-confirmed'
+const EXPIRES = 'memory-expires'
+const SOURCE = 'memory-source'
+const IMPORTED_FROM = 'memory-imported-from'
+const ENVIRONMENT = 'memory-environment'
+const EARLIER_ENVIRONMENT = 'x-openwaggle-environment'
+const USER_AUTHOR = 'user'
+const TIME_KEYS = [SAVED, CREATED, CONFIRMED, EXPIRES] as const
+const TEXT_KEYS = [AGENT_PAGE_ID, AUTHOR, SOURCE, IMPORTED_FROM, ...TIME_KEYS] as const
+type TextKey = (typeof TEXT_KEYS)[number]
+/** The earlier layout's keys, Comb's, which a rewrite removes. */
+const EARLIER_KEYS = [
+  'type',
+  'description',
+  'generated',
+  'verified',
+  EARLIER_AGENT_PAGE_ID,
+  'x-openwaggle-load',
+  'x-openwaggle-expires',
+  'x-openwaggle-source-session',
+  'x-openwaggle-imported-from',
+  EARLIER_ENVIRONMENT,
+  'x-openwaggle-created',
+] as const
 const FENCE = '---'
-const AGENT_ACTOR = 'openwaggle/agent'
-/** OKF §7: only a `human:` actor makes a concept human-written. */
-const USER_ACTOR = 'human:user'
-const EXPIRES = 'x-openwaggle-expires'
-const SOURCE = 'x-openwaggle-source-session'
-const IMPORTED_FROM = 'x-openwaggle-imported-from'
-const CREATED = 'x-openwaggle-created'
-/** Comb's pin key; a vault page pins with `openwaggle: always`, so a rewrite drops it. */
-const COMB_LOAD = 'x-openwaggle-load'
+const MINUTE_MS = 60_000
+const DATE_PART_WIDTH = 2
+const YEAR_WIDTH = 4
 /** OKF §5.4: any other status value is not current. */
 const CURRENT_STATUSES: ReadonlySet<unknown> = new Set(['stable', 'draft'])
 
@@ -42,56 +70,69 @@ export function noteTextAsOneLine(text: string) {
   return text.replace(/\s+/gu, ' ').trim()
 }
 
-function actorOf(author: AgentNote['generatedBy']) {
-  return author === 'user' ? USER_ACTOR : AGENT_ACTOR
+function minuteOf(time: number) {
+  return Math.floor(time / MINUTE_MS)
 }
 
-function authorOf(actor: unknown) {
-  const author: AgentNote['generatedBy'] =
-    typeof actor === 'string' && actor.startsWith('human:') ? 'user' : 'agent'
-  return author
+function twoDigits(value: number) {
+  return String(value).padStart(DATE_PART_WIDTH, '0')
 }
 
-function isoTime(time: number) {
-  return new Date(time).toISOString()
+/** `time` as local `YYYY-MM-DDTHH:mm`, which Obsidian shows as a date and time. */
+export function pageTime(time: number) {
+  const date = new Date(time)
+  const day = `${String(date.getFullYear()).padStart(YEAR_WIDTH, '0')}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`
+  return `${day}T${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
+}
+
+/** Whether a written time is `time` to the minute; it keeps its own form when it is. */
+function sameMinute(time: number) {
+  return (existing: unknown) =>
+    typeof existing === 'string' && minuteOf(Date.parse(existing)) === minuteOf(time)
+}
+
+function createdApart(note: AgentNote) {
+  return minuteOf(note.createdAt) !== minuteOf(note.updatedAt)
+}
+
+function propertiesOf(note: AgentNote, environment: string | undefined) {
+  const properties: Record<string, string> = { [AGENT_PAGE_ID]: note.id }
+  if (note.load === 'always') properties[LOAD_PROPERTY] = ALWAYS
+  properties[SAVED] = pageTime(note.updatedAt)
+  if (createdApart(note)) properties[CREATED] = pageTime(note.createdAt)
+  if (note.generatedBy === 'user') properties[AUTHOR] = USER_AUTHOR
+  if (note.confirmedByUserAt !== undefined) {
+    properties[CONFIRMED] = pageTime(note.confirmedByUserAt)
+  }
+  if (note.expiresAt !== undefined) properties[EXPIRES] = pageTime(note.expiresAt)
+  if (note.sourceSessionId !== undefined) properties[SOURCE] = note.sourceSessionId
+  if (note.importedFrom !== undefined) properties[IMPORTED_FROM] = note.importedFrom
+  if (environment !== undefined) properties[ENVIRONMENT] = environment
+  return properties
 }
 
 function bodyOf(note: AgentNote) {
-  return note.details === undefined || note.details.trim() === '' ? '' : `${note.details.trim()}\n`
+  const details = note.details?.trim() ?? ''
+  return details === '' ? `${note.text}\n` : `${note.text}\n\n${details}\n`
 }
 
-/** A new page for the agent's note, keys in a fixed order so a rewrite diffs small. */
+/** A new page for the agent's note. */
 export function serializeAgentPage(note: AgentNote) {
-  const header = {
-    type: COMB_NOTE_TYPE,
-    description: note.text,
-    generated: { by: actorOf(note.generatedBy), at: isoTime(note.updatedAt) },
-    ...(note.confirmedByUserAt === undefined
-      ? {}
-      : { verified: { by: USER_ACTOR, at: isoTime(note.confirmedByUserAt) } }),
-    [AGENT_PAGE_ID]: note.id,
-    ...(note.load === 'always' ? { [LOAD_PROPERTY]: ALWAYS } : {}),
-    ...(note.expiresAt === undefined ? {} : { [EXPIRES]: isoTime(note.expiresAt) }),
-    ...(note.sourceSessionId === undefined ? {} : { [SOURCE]: note.sourceSessionId }),
-    ...(note.importedFrom === undefined ? {} : { [IMPORTED_FROM]: note.importedFrom }),
-    [CREATED]: isoTime(note.createdAt),
-  }
-  return `${FENCE}\n${stringify(header, { lineWidth: 0 })}${FENCE}\n${bodyOf(note)}`
+  const yaml = Object.entries(propertiesOf(note, undefined))
+    .map(([key, value]) => `${key}: ${scalarText(value)}\n`)
+    .join('')
+  return `${FENCE}\n${yaml}${FENCE}\n${bodyOf(note)}`
 }
 
-function sameInstant(time: number) {
-  return (existing: unknown) => typeof existing === 'string' && Date.parse(existing) === time
-}
-
-function optionalTimeEdit(key: string, time: number | undefined) {
+function timeEdit(key: string, time: number | undefined) {
   const edit: FrontmatterEdit =
     time === undefined
       ? { path: [key] }
-      : { path: [key], value: isoTime(time), same: sameInstant(time) }
+      : { path: [key], value: pageTime(time), same: sameMinute(time) }
   return edit
 }
 
-function optionalTextEdit(key: string, value: string | undefined) {
+function textEdit(key: string, value: string | undefined) {
   const edit: FrontmatterEdit = value === undefined ? { path: [key] } : { path: [key], value }
   return edit
 }
@@ -102,76 +143,42 @@ function propertyOf(value: unknown, key: string) {
   return property
 }
 
-/** The `verified` mapping when it has an actor and a time; another shape reads as none. */
-function verifiedOf(value: unknown) {
-  const verified = propertyOf(value, 'verified')
-  const by = propertyOf(verified, 'by')
-  const at = propertyOf(verified, 'at')
-  return typeof by === 'string' && typeof at === 'string' ? { by, at } : undefined
+/** The environment the page names, in this layout or the earlier one. */
+function environmentOf(header: unknown) {
+  for (const key of [ENVIRONMENT, EARLIER_ENVIRONMENT]) {
+    const value = propertyOf(header, key)
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return undefined
 }
 
 /**
- * `yamlText` with OKF's `verified` saying the user confirmed `note` when they did. A note the user
- * has not confirmed loses only a `human:` confirmation; another actor's `verified` stays.
- */
-function withConfirmation(yamlText: string, note: AgentNote) {
-  const parsed = frontmatterValue(yamlText)
-  const verified = parsed.ok ? verifiedOf(parsed.value) : undefined
-  if (note.confirmedByUserAt === undefined) {
-    if (verified === undefined || authorOf(verified.by) !== 'user') return yamlText
-    return editFrontmatter(yamlText, [{ path: ['verified'] }])
-  }
-  const at = isoTime(note.confirmedByUserAt)
-  if (verified === undefined) {
-    // A `verified` of another shape gives way to the user's.
-    const rest = editFrontmatter(yamlText, [{ path: ['verified'] }])
-    const block = stringify({ verified: { by: USER_ACTOR, at } }, { lineWidth: 0 })
-    return `${rest}${rest === '' || rest.endsWith('\n') ? '' : '\n'}${block}`
-  }
-  return editFrontmatter(yamlText, [
-    { path: ['verified', 'by'], value: USER_ACTOR },
-    { path: ['verified', 'at'], value: at, same: sameInstant(note.confirmedByUserAt) },
-  ])
-}
-
-/**
- * The page's text after `note` replaced the one `content` held: OpenWaggle's values change, the
- * body becomes the note's details, and every other key and value stays as written.
+ * The agent's page after `note` replaced the one it held, in this layout whichever it had: the
+ * earlier layout's keys go, and every key the person or Obsidian added stays as written.
  */
 export function rewriteAgentPage(content: string, note: AgentNote) {
   const parts = splitFrontmatter(content)
-  if (parts === null || !frontmatterValue(parts.yaml).ok) return serializeAgentPage(note)
+  const parsed = parts === null ? null : frontmatterValue(parts.yaml)
+  if (parts === null || parsed === null || !parsed.ok) return serializeAgentPage(note)
+  const environment = environmentOf(parsed.value)
   const edits: FrontmatterEdit[] = [
-    { path: ['type'], value: COMB_NOTE_TYPE },
-    {
-      path: ['description'],
-      value: note.text,
-      // A hand-written description that reads as this one line keeps its own form.
-      same: (existing) => typeof existing === 'string' && noteTextAsOneLine(existing) === note.text,
-    },
-    {
-      path: ['generated', 'by'],
-      value: actorOf(note.generatedBy),
-      same: (existing) => authorOf(existing) === note.generatedBy,
-    },
-    {
-      path: ['generated', 'at'],
-      value: isoTime(note.updatedAt),
-      same: sameInstant(note.updatedAt),
-    },
-    { path: [AGENT_PAGE_ID], value: note.id },
+    ...EARLIER_KEYS.map((key) => textEdit(key, undefined)),
+    textEdit(AGENT_PAGE_ID, note.id),
     pinEdit(note.load === 'always'),
-    { path: [COMB_LOAD] },
-    optionalTimeEdit(EXPIRES, note.expiresAt),
-    optionalTextEdit(SOURCE, note.sourceSessionId),
-    optionalTextEdit(IMPORTED_FROM, note.importedFrom),
-    optionalTimeEdit(CREATED, note.createdAt),
+    timeEdit(SAVED, note.updatedAt),
+    timeEdit(CREATED, createdApart(note) ? note.createdAt : undefined),
+    textEdit(AUTHOR, note.generatedBy === 'user' ? USER_AUTHOR : undefined),
+    timeEdit(CONFIRMED, note.confirmedByUserAt),
+    timeEdit(EXPIRES, note.expiresAt),
+    textEdit(SOURCE, note.sourceSessionId),
+    textEdit(IMPORTED_FROM, note.importedFrom),
+    textEdit(ENVIRONMENT, environment),
   ]
-  const yaml = withConfirmation(editFrontmatter(parts.yaml, edits), note)
+  const yaml = editFrontmatter(parts.yaml, edits)
   return `${FENCE}\n${yaml}${yaml === '' || yaml.endsWith('\n') ? '' : '\n'}${FENCE}\n${bodyOf(note)}`
 }
 
-/** What a header with `x-openwaggle-id` turned out to be. */
+/** What a header with the agent's ID turned out to be. */
 export type AgentPageReading =
   | { readonly kind: 'note'; readonly note: AgentNote; readonly retired: boolean }
   | { readonly kind: 'unreadable'; readonly reason: string }
@@ -181,7 +188,93 @@ function unreadable(reason: string) {
   return reading
 }
 
-/** A header field read: its value (absent is `undefined`), or why it is not one. */
+function retiredByStatus(header: unknown) {
+  const status = propertyOf(header, 'status')
+  return status !== undefined && status !== null && status !== '' && !CURRENT_STATUSES.has(status)
+}
+
+/**
+ * The page's properties of this layout that are set, as text: a null value or an empty string is
+ * the same as an absent key, as OKF §11.2 says. Why one is not text, when one is not.
+ */
+function fieldsOf(header: unknown) {
+  if (typeof header !== 'object' || header === null) {
+    return { reason: 'The header is not a list of properties' } as const
+  }
+  const fields: Partial<Record<TextKey, string>> = {}
+  for (const key of TEXT_KEYS) {
+    const value: unknown = Reflect.get(header, key)
+    if (value === undefined || value === null || value === '') continue
+    if (typeof value !== 'string') return { reason: `${key} is not text` } as const
+    fields[key] = value
+  }
+  return { fields } as const
+}
+
+/** The page's times that are set, or why one is not a time. */
+function timesOf(fields: Partial<Record<TextKey, string>>) {
+  const times: Partial<Record<(typeof TIME_KEYS)[number], number>> = {}
+  for (const key of TIME_KEYS) {
+    const value = fields[key]
+    if (value === undefined) continue
+    const time = Date.parse(value)
+    // An expiry it cannot read is never taken as "does not expire".
+    if (!Number.isFinite(time)) {
+      return { reason: `${key} ${JSON.stringify(value)} is not a time` } as const
+    }
+    times[key] = time
+  }
+  return { times } as const
+}
+
+/** The page's text split into the note's one line and its details. */
+function textOf(body: string) {
+  const end = body.indexOf('\n')
+  const text = noteTextAsOneLine(end === -1 ? body : body.slice(0, end))
+  const details = end === -1 ? '' : body.slice(end + 1).trim()
+  return { text, details }
+}
+
+/**
+ * The agent's note from a page in this layout: header `value`, `body` the text after the header
+ * and `load` the kind its `openwaggle` property gives. `unreadable` when the ID, a time or the
+ * first line is missing or wrong, so the page reads as the user's.
+ */
+export function readAgentPage(value: unknown, body: string, load: MemoryNoteLoadKind) {
+  const read = fieldsOf(value)
+  if ('reason' in read) return unreadable(read.reason)
+  const { fields } = read
+  const id = fields[AGENT_PAGE_ID]?.trim() ?? ''
+  if (id === '') return unreadable(`${AGENT_PAGE_ID} is not a note ID`)
+  const timed = timesOf(fields)
+  if ('reason' in timed) return unreadable(timed.reason)
+  const { times } = timed
+  const updatedAt = times[SAVED]
+  if (updatedAt === undefined) return unreadable(`The page has no ${SAVED}`)
+  const { text, details } = textOf(body)
+  if (text === '') return unreadable('The page has no text on its first line')
+  const confirmedAt = times[CONFIRMED]
+  const expiresAt = times[EXPIRES]
+  const sourceSessionId = fields[SOURCE]
+  const importedFrom = fields[IMPORTED_FROM]
+  const note: AgentNote = {
+    id,
+    text,
+    ...(details === '' ? {} : { details }),
+    load,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(sourceSessionId === undefined ? {} : { sourceSessionId }),
+    ...(importedFrom === undefined ? {} : { importedFrom }),
+    createdAt: times[CREATED] ?? updatedAt,
+    updatedAt,
+    generatedBy: fields[AUTHOR] === USER_AUTHOR ? 'user' : 'agent',
+    ...(confirmedAt === undefined ? {} : { confirmedByUserAt: confirmedAt }),
+  }
+  const reading: AgentPageReading = { kind: 'note', note, retired: retiredByStatus(value) }
+  return reading
+}
+
+/** An earlier-layout header field: its value (absent is `undefined`), or why it is not one. */
 type Field<T> =
   | { readonly value: T | undefined; readonly reason?: undefined }
   | { readonly value?: undefined; readonly reason: string }
@@ -193,54 +286,70 @@ function presentText(value: unknown, key: string): Field<string> {
   return { value }
 }
 
-/** A time the header gives, or why it is not one. */
 function timeOf(value: unknown, key: string): Field<number> {
   const text = presentText(value, key)
   if (text.reason !== undefined) return { reason: text.reason }
   if (text.value === undefined) return { value: undefined }
   const time = Date.parse(text.value)
-  if (!Number.isFinite(time))
+  if (!Number.isFinite(time)) {
     return { reason: `${key} ${JSON.stringify(text.value)} is not a time` }
+  }
   return { value: time }
 }
 
-/** When the page itself says nothing about its times, the file's are used. */
+/** When a page in the earlier layout says nothing about its times, the file's are used. */
 export interface PageTimes {
   readonly createdAt: number
   readonly updatedAt: number
 }
 
+/** OKF §7: only a `human:` actor makes a concept human-written. */
+function authorOf(actor: unknown) {
+  const author: AgentNote['generatedBy'] =
+    typeof actor === 'string' && actor.startsWith('human:') ? 'user' : 'agent'
+  return author
+}
+
 /**
- * The agent's note from a page whose header carries `x-openwaggle-id`: header `value`, `body` the
- * text after the header and `load` from its `openwaggle` property. `unreadable` when the ID, the
- * description or a time is missing or wrong, so the page reads as the user's.
+ * The agent's note from a page in the earlier layout (Comb's fields, OpenWaggle ADR 0085):
+ * `description` the note, the body its details, `x-openwaggle-*` the rest. `unreadable` when the
+ * ID, the description or a time is missing or wrong, so the page reads as the user's.
  */
-export function readAgentPage(
+export function readEarlierAgentPage(
   value: unknown,
   body: string,
-  load: AgentNote['load'],
+  load: MemoryNoteLoadKind,
   file: PageTimes,
 ) {
-  const id = propertyOf(value, AGENT_PAGE_ID)
+  const id = propertyOf(value, EARLIER_AGENT_PAGE_ID)
   if (typeof id !== 'string' || id.trim() === '') {
-    return unreadable(`${AGENT_PAGE_ID} is not a note ID`)
+    return unreadable(`${EARLIER_AGENT_PAGE_ID} is not a note ID`)
   }
   const description = propertyOf(value, 'description')
   const text = typeof description === 'string' ? noteTextAsOneLine(description) : ''
   if (text === '') return unreadable('The page has no description')
   const generated = propertyOf(value, 'generated')
   const updated = timeOf(propertyOf(generated, 'at'), 'generated.at')
-  const created = timeOf(propertyOf(value, CREATED), CREATED)
-  // An expiry it cannot read is never taken as "does not expire" (as OKF §5.5 says of stale_after).
-  const expires = timeOf(propertyOf(value, EXPIRES), EXPIRES)
-  const source = presentText(propertyOf(value, SOURCE), SOURCE)
-  const imported = presentText(propertyOf(value, IMPORTED_FROM), IMPORTED_FROM)
+  const created = timeOf(propertyOf(value, 'x-openwaggle-created'), 'x-openwaggle-created')
+  const expires = timeOf(propertyOf(value, 'x-openwaggle-expires'), 'x-openwaggle-expires')
+  const source = presentText(
+    propertyOf(value, 'x-openwaggle-source-session'),
+    'x-openwaggle-source-session',
+  )
+  const imported = presentText(
+    propertyOf(value, 'x-openwaggle-imported-from'),
+    'x-openwaggle-imported-from',
+  )
   for (const field of [updated, created, expires, source, imported]) {
     if (field.reason !== undefined) return unreadable(field.reason)
   }
-  const verified = verifiedOf(value)
+  const verified = propertyOf(value, 'verified')
+  const verifiedBy = propertyOf(verified, 'by')
+  const verifiedAt = propertyOf(verified, 'at')
   const confirmedAt =
-    verified !== undefined && authorOf(verified.by) === 'user' ? Date.parse(verified.at) : undefined
+    authorOf(verifiedBy) === 'user' && typeof verifiedAt === 'string'
+      ? Date.parse(verifiedAt)
+      : Number.NaN
   const updatedAt = updated.value ?? file.updatedAt
   const details = body.trim()
   const note: AgentNote = {
@@ -254,13 +363,8 @@ export function readAgentPage(
     createdAt: created.value ?? Math.min(file.createdAt, updatedAt),
     updatedAt,
     generatedBy: authorOf(propertyOf(generated, 'by')),
-    ...(confirmedAt === undefined || !Number.isFinite(confirmedAt)
-      ? {}
-      : { confirmedByUserAt: confirmedAt }),
+    ...(Number.isFinite(confirmedAt) ? { confirmedByUserAt: confirmedAt } : {}),
   }
-  const status = propertyOf(value, 'status')
-  const retired =
-    status !== undefined && status !== null && status !== '' && !CURRENT_STATUSES.has(status)
-  const reading: AgentPageReading = { kind: 'note', note, retired }
+  const reading: AgentPageReading = { kind: 'note', note, retired: retiredByStatus(value) }
   return reading
 }

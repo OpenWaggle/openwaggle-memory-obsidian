@@ -198,8 +198,9 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
 }
 
 /**
- * Pins or unpins a note: the agent's page through its header, a user's page in place with only
- * its `openwaggle` property changed. Returns the page touched; null when the set has no such note.
+ * Pins or unpins a note: the agent's page rewritten in the current layout (a page in the earlier
+ * layout moves to it, keeping the keys the person added), a user's page in place with only its
+ * `openwaggle` property changed. Returns the page touched; null when the set has no such note.
  */
 export async function setNoteLoad(context: StoreContext, id: string, load: MemoryNoteLoadKind) {
   const held = context.notes.find((note) => note.note.id === id)
@@ -218,8 +219,9 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
       return path
     }
     const content = await readPageFile(context.root, path)
-    if (content === null) return null
-    const edited = withPagePin(content, pinned)
+    const agent = held.page.agent
+    if (content === null || agent === null) return null
+    const edited = rewriteAgentPage(content, { ...agent.note, load })
     if (edited !== content) await writePageFile(context.root, path, edited, 'replace')
     return path
   } catch (error) {

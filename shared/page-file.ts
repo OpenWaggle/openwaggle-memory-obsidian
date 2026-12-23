@@ -2,8 +2,10 @@
  * One Markdown page of the user's vault as the provider reads and pins it (OpenWaggle #622,
  * decision 24). Every page is read as the user wrote it. Its `openwaggle` property decides how it
  * loads: `always` puts it at the start of every Session, `never` keeps it out of Memory entirely,
- * and any other page is found by search. A page whose header carries `x-openwaggle-id` may be one
- * of the agent's own pages; where it lives decides that (`layout.ts`).
+ * and any other page is found by search. A page whose header carries `memory-id`, or
+ * `x-openwaggle-id` with Comb's fields as pages written before 2026-12-18 do, may be one of the
+ * agent's own pages; where it lives decides that (`layout.ts`). The agent's pages are laid out in
+ * `agent-page.ts`.
  *
  * Pinning a page the user wrote changes only that property: the header is spliced, so every other
  * key, comment, the fences, the line endings (a CRLF page stays CRLF) and the page's text stay
@@ -13,7 +15,14 @@
  * pinned leaves it as it is, whatever its header holds.
  */
 import type { MemoryNoteLoadKind } from '@openwaggle/extension-sdk'
-import { AGENT_PAGE_ID, type AgentNote, type PageTimes, readAgentPage } from './agent-page.ts'
+import {
+  AGENT_PAGE_ID,
+  type AgentNote,
+  EARLIER_AGENT_PAGE_ID,
+  type PageTimes,
+  readAgentPage,
+  readEarlierAgentPage,
+} from './agent-page.ts'
 import { editFrontmatter } from './frontmatter-edit.ts'
 import { ALWAYS, LOAD_PROPERTY, NEVER, pinEdit } from './page-pin.ts'
 import { frontmatterValue } from './yaml-header.ts'
@@ -44,6 +53,7 @@ export type VaultPageReading =
   | {
       readonly kind: 'page'
       readonly load: MemoryNoteLoadKind
+      /** The text after the header; an agent page's note and details are in `agent`. */
       readonly body: string
       readonly agent: { readonly note: AgentNote; readonly retired: boolean } | null
       readonly agentReason?: string
@@ -95,11 +105,16 @@ export function readVaultPage(content: string, file: PageTimes) {
   const property = propertyOf(parsed.value, LOAD_PROPERTY)
   if (property === NEVER) return NEVER_PAGE
   const load: MemoryNoteLoadKind = property === ALWAYS ? 'always' : 'on-demand'
-  if (propertyOf(parsed.value, AGENT_PAGE_ID) === undefined) {
+  const agent =
+    propertyOf(parsed.value, AGENT_PAGE_ID) !== undefined
+      ? readAgentPage(parsed.value, body, load)
+      : propertyOf(parsed.value, EARLIER_AGENT_PAGE_ID) !== undefined
+        ? readEarlierAgentPage(parsed.value, body, load, file)
+        : null
+  if (agent === null) {
     const reading: VaultPageReading = { kind: 'page', load, body, agent: null }
     return reading
   }
-  const agent = readAgentPage(parsed.value, body, load, file)
   if (agent.kind === 'unreadable') {
     const reading: VaultPageReading = {
       kind: 'page',

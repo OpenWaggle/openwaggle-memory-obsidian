@@ -1,10 +1,10 @@
 /**
  * The notes one set (Personal notes, or a project's) holds in the vault (OpenWaggle #622, decision
- * 24), from the pages the index keeps. A page is the agent's when its header carries
- * `x-openwaggle-id` and it lies in the set's agent folder, however it was renamed or moved there;
- * it reads as the agent's note. Every other page reads as a page the user wrote: read-only
- * (`readOnly: true`), its file name as its text, the page as its details, and its path inside the
- * vault as its ID. When two pages carry one ID, the first by path keeps it.
+ * 24), from the pages the index keeps. A page is the agent's when its header carries `memory-id`
+ * (or `x-openwaggle-id` in the earlier layout) and it lies in the set's agent folder, however it
+ * was renamed or moved there; it reads as the agent's note. Every other page reads as a page the
+ * user wrote: read-only (`readOnly: true`), its file name as its text, the page as its details,
+ * and its path inside the vault as its ID. When two pages carry one ID, the first by path keeps it.
  */
 import type {
   MemoryNoteExpiryFilter,
