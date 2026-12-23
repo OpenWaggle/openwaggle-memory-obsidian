@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { chmod, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
+
+const OWNER_READ_WRITE = 0o600
+const PERMISSION_BITS = 0o777
+const vaults: TestVault[] = []
+
+async function vaultWith(options: Parameters<typeof testVault>[0] = {}) {
+  const vault = await testVault(options)
+  vaults.push(vault)
+  return vault
+}
+
+afterEach(async () => {
+  await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
+})
+
+describe('the provider reads every page of the vault (decision 24)', () => {
+  it("reads each Markdown page as the user's read-only note, named by its file", async () => {
+    const vault = await vaultWith()
+    await vault.write('Travel.md', '# Trips\nWindow seat on day flights.\n')
+    await vault.write('Health/Doctor visits.md', 'Annual check-up in March.')
+    await vault.write('Health/scan.pdf', 'not a page')
+
+    const notes = await vault.list()
+
+    expect(notes).toHaveLength(2)
+    expect(notes.find((note) => note.id === 'Travel.md')).toMatchObject({
+      text: 'Travel',
+      details: '# Trips\nWindow seat on day flights.',
+      load: 'on-demand',
+      generatedBy: 'user',
+      readOnly: true,
+      openUrl: 'obsidian://open?vault=My%20Vault&file=Travel',
+    })
+    expect(notes.find((note) => note.id === 'Health/Doctor visits.md')).toMatchObject({
+      text: 'Doctor visits',
+      folder: 'Health',
+      readOnly: true,
+    })
+  })
+
+  it('never reads .obsidian, .trash, hidden or left-out folders, or pages marked never', async () => {
+    const vault = await vaultWith({ settings: { excludedFolders: ['Private'] } })
+    await vault.write('.obsidian/workspace.md', 'Obsidian settings')
+    await vault.write('.trash/Old.md', 'Deleted page')
+    await vault.write('.hidden/Secret.md', 'Hidden page')
+    await vault.write('Private/Diary.md', 'Diary')
+    await vault.write('Locked.md', '---\nopenwaggle: never\n---\nKeep this out.')
+    await vault.write('Kept.md', 'Searchable page')
+
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Kept.md'])
+    expect(await vault.search('Diary')).toEqual([])
+    expect(await vault.search('Keep')).toEqual([])
+  })
+
+  it('loads pages marked openwaggle: always at the start, in full', async () => {
+    const vault = await vaultWith()
+    await vault.write('Me.md', '---\nopenwaggle: always\n---\nI live in Lisbon.\nI prefer tea.')
+    await vault.write('Other.md', 'Not pinned.')
+
+    const always = await vault.list(PERSONAL, 'always')
+
+    expect(always.map((note) => [note.id, note.details])).toEqual([
+      ['Me.md', 'I live in Lisbon.\nI prefer tea.'],
+    ])
+  })
+
+  it('follows no link out of the vault, so a page outside it is never read', async () => {
+    const vault = await vaultWith()
+    await writeFile(path.join(vault.folder, 'Outside.md'), 'Outside the vault')
+    await symlink(path.join(vault.folder, 'Outside.md'), vault.file('Linked.md'))
+    await symlink(vault.folder, vault.file('Linked folder'))
+
+    expect(await vault.list()).toEqual([])
+  })
+
+  it('forgets a page once it is removed or its folder is left out', async () => {
+    const vault = await vaultWith()
+    await vault.write('Work/Plan.md', 'Ship it.')
+    await vault.write('Travel.md', 'Window seat.')
+    expect(await vault.list()).toHaveLength(2)
+
+    await vault.remove('Travel.md')
+    await vault.settings({ excludedFolders: ['Work'] })
+
+    expect(await vault.list()).toEqual([])
+  })
+})
+
+describe("the user's pages are read-only to the agent (decision 24)", () => {
+  it("refuses a save over a user's page, a correction replacing one, and its removal", async () => {
+    const vault = await vaultWith()
+    await vault.write('Travel.md', 'Window seat.')
+
+    await expect(vault.save(writeNote({ id: 'Travel.md', text: 'Aisle seat' }))).rejects.toThrow(
+      'is a page the user wrote',
+    )
+    await expect(
+      vault.save(writeNote({ id: 'n_1', text: 'Aisle seat' }), { replaces: ['Travel.md'] }),
+    ).rejects.toThrow('is a page the user wrote')
+    await expect(
+      vault.provider.delete({ scope: PERSONAL, ids: ['Travel.md'], signal: SIGNAL }),
+    ).rejects.toThrow('is a page the user wrote')
+
+    expect(await vault.read('Travel.md')).toBe('Window seat.')
+    expect(await vault.pages()).toEqual(['Travel.md'])
+  })
+})
+
+async function pinThenUnpin(content: string | Uint8Array) {
+  const vault = await vaultWith()
+  await vault.write('Travel.md', content)
+  await vault.provider.setLoad({
+    scope: PERSONAL,
+    id: 'Travel.md',
+    load: 'always',
+    signal: SIGNAL,
+  })
+  const pinnedNotes = await vault.list(PERSONAL, 'always')
+  const pinned = await readFile(vault.file('Travel.md'), 'utf8')
+  await vault.provider.setLoad({
+    scope: PERSONAL,
+    id: 'Travel.md',
+    load: 'on-demand',
+    signal: SIGNAL,
+  })
+  const unpinned = await readFile(vault.file('Travel.md'), 'utf8')
+  return { pinnedNotes, pinned, unpinned, vault }
+}
+
+describe("pinning the user's page (decision 24)", () => {
+  it('sets openwaggle: always, so the page loads at the start, and unpinning restores the bytes', async () => {
+    const original = '---\ntitle: Trips\n---\nWindow seat.\n'
+
+    const { pinnedNotes, pinned, unpinned, vault } = await pinThenUnpin(original)
+
+    expect(pinnedNotes.map((note) => note.id)).toEqual(['Travel.md'])
+    expect(pinned).toBe('---\ntitle: Trips\nopenwaggle: always\n---\nWindow seat.\n')
+    expect(unpinned).toBe(original)
+    expect(await vault.list(PERSONAL, 'always')).toEqual([])
+  })
+
+  it('keeps a CRLF page CRLF', async () => {
+    const original = 'Window seat.\r\nAisle on night trains.\r\n'
+
+    const { pinned, unpinned } = await pinThenUnpin(original)
+
+    expect(pinned).toBe(`---\r\nopenwaggle: always\r\n---\r\n${original}`)
+    expect(unpinned).toBe(original)
+  })
+
+  it('keeps a leading byte order mark', async () => {
+    const original = '\uFEFF---\ntitle: Trips\n---\nWindow seat.\n'
+
+    const { pinned, unpinned } = await pinThenUnpin(original)
+
+    expect(pinned).toBe('\uFEFF---\ntitle: Trips\nopenwaggle: always\n---\nWindow seat.\n')
+    expect(unpinned).toBe(original)
+  })
+
+  it('rewrites the page in place, keeping its mode and file identity', async () => {
+    const vault = await vaultWith()
+    await vault.write('Travel.md', 'Window seat.')
+    await chmod(vault.file('Travel.md'), OWNER_READ_WRITE)
+    const before = await stat(vault.file('Travel.md'))
+
+    await vault.provider.setLoad({
+      scope: PERSONAL,
+      id: 'Travel.md',
+      load: 'always',
+      signal: SIGNAL,
+    })
+
+    const after = await stat(vault.file('Travel.md'))
+    expect(after.mode & PERMISSION_BITS).toBe(OWNER_READ_WRITE)
+    expect(after.ino).toBe(before.ino)
+    expect(await vault.read('Travel.md')).toBe('---\nopenwaggle: always\n---\nWindow seat.')
+  })
+
+  it('refuses to pin a page whose header is a list, saying why, and leaves it as it was', async () => {
+    const vault = await vaultWith()
+    const original = '---\n- one\n- two\n---\nWindow seat.'
+    await vault.write('Travel.md', original)
+
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow('Travel.md cannot be pinned. Its header is a list, not properties.')
+    expect(await vault.read('Travel.md')).toBe(original)
+  })
+})
+
+describe('an unavailable vault', () => {
+  it('needs setup until a vault is chosen', async () => {
+    const vault = await vaultWith({ settings: { vaultPath: null } })
+
+    expect(await vault.provider.getStatus?.()).toEqual({
+      state: 'needs-setup',
+      message: 'Choose your Obsidian vault folder in Settings > Memory.',
+    })
+    await expect(vault.list()).rejects.toThrow('Choose your Obsidian vault folder')
+  })
+
+  it('is unavailable when the folder is gone, and never creates it', async () => {
+    const vault = await vaultWith()
+    const missing = path.join(vault.folder, 'Gone')
+    await vault.settings({ vaultPath: missing })
+
+    expect(await vault.provider.getStatus?.()).toEqual({
+      state: 'unavailable',
+      message: `The vault folder ${missing} does not exist.`,
+    })
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
+      'does not exist',
+    )
+    expect(await stat(missing).catch(() => null)).toBeNull()
+  })
+})

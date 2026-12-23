@@ -1,0 +1,133 @@
+/**
+ * The notes one set (Personal notes, or a project's) holds in the vault (OpenWaggle #622, decision
+ * 24), from the pages the index keeps. A page is the agent's when its header carries
+ * `x-openwaggle-id` and it lies in the set's agent folder, however it was renamed or moved there;
+ * it reads as the agent's note. Every other page reads as a page the user wrote: read-only
+ * (`readOnly: true`), its file name as its text, the page as its details, and its path inside the
+ * vault as its ID. When two pages carry one ID, the first by path keeps it.
+ */
+import type {
+  MemoryNoteExpiryFilter,
+  MemoryProviderReadNote,
+  MemoryProviderScope,
+} from '@openwaggle/extension-sdk'
+import { noteTextAsOneLine } from '../shared/agent-page.ts'
+import { agentHolds, scopeHolds, type VaultLayout } from '../shared/layout.ts'
+import { pageTitle } from '../shared/page-names.ts'
+import { obsidianOpenUrl } from '../shared/open-url.ts'
+import type { IndexedPage } from './vault-index.ts'
+
+const UNTITLED = 'Untitled'
+
+/** A note of the set and the page it comes from. */
+export interface VaultNote {
+  /** The note; a user page's has no details here (`withPageText` adds them). */
+  readonly note: MemoryProviderReadNote
+  readonly page: IndexedPage
+  readonly owner: 'agent' | 'user'
+}
+
+export interface NoteContext {
+  readonly layout: VaultLayout
+  readonly vaultName: string
+}
+
+function folderOf(pagePath: string) {
+  const slash = pagePath.lastIndexOf('/')
+  return slash === -1 ? undefined : pagePath.slice(0, slash)
+}
+
+function userPageNote(page: IndexedPage, context: NoteContext) {
+  const folder = folderOf(page.path)
+  const title = noteTextAsOneLine(pageTitle(page.path.slice(page.path.lastIndexOf('/') + 1)))
+  const note: MemoryProviderReadNote = {
+    id: page.path,
+    text: title === '' ? UNTITLED : title,
+    load: page.load,
+    createdAt: Math.min(page.createdAt, page.modifiedAt),
+    updatedAt: page.modifiedAt,
+    generatedBy: 'user',
+    readOnly: true,
+    ...(folder === undefined ? {} : { folder }),
+    openUrl: obsidianOpenUrl(context.vaultName, page.path),
+  }
+  return note
+}
+
+function agentPageNote(
+  page: IndexedPage,
+  agent: NonNullable<IndexedPage['agent']>,
+  context: NoteContext,
+) {
+  const folder = folderOf(page.path)
+  const note: MemoryProviderReadNote = {
+    ...agent.note,
+    load: page.load,
+    ...(folder === undefined ? {} : { folder }),
+    openUrl: obsidianOpenUrl(context.vaultName, page.path),
+  }
+  return note
+}
+
+function byAge(left: VaultNote, right: VaultNote) {
+  return (
+    (left.note.createdAt ?? 0) - (right.note.createdAt ?? 0) ||
+    left.page.path.localeCompare(right.page.path)
+  )
+}
+
+/** The set's notes, oldest first, leaving out agent pages OKF's `status` retires. */
+export function vaultNotes(
+  pages: readonly IndexedPage[],
+  context: NoteContext,
+  scope: MemoryProviderScope,
+) {
+  const held = pages
+    .filter((page) => page.kind === 'page' && scopeHolds(context.layout, scope, page.path))
+    .toSorted((left, right) => left.path.localeCompare(right.path))
+  const agentIds = new Set<string>()
+  const notes: VaultNote[] = []
+  for (const page of held) {
+    const agent =
+      page.agent !== null && agentHolds(context.layout, scope, page.path) ? page.agent : null
+    if (agent !== null && !agentIds.has(agent.note.id)) {
+      agentIds.add(agent.note.id)
+      if (!agent.retired) {
+        notes.push({ note: agentPageNote(page, agent, context), page, owner: 'agent' })
+      }
+      continue
+    }
+    notes.push({ note: userPageNote(page, context), page, owner: 'user' })
+  }
+  return notes.toSorted(byAge)
+}
+
+export function isExpired(note: MemoryProviderReadNote, now: number) {
+  return note.expiresAt !== undefined && note.expiresAt <= now
+}
+
+/** The notes an expiry filter keeps (`current` when left out). */
+export function byExpiry(
+  notes: readonly VaultNote[],
+  expiry: MemoryNoteExpiryFilter | undefined,
+  now: number,
+) {
+  if (expiry === 'all') return notes
+  const expired = expiry === 'expired'
+  return notes.filter((held) => isExpired(held.note, now) === expired)
+}
+
+/** The whole notes: a user page's details are its text, read from the index. */
+export async function withPageText(
+  notes: readonly VaultNote[],
+  bodiesOf: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>,
+) {
+  const userPaths = notes.filter((held) => held.owner === 'user').map((held) => held.page.path)
+  const bodies = userPaths.length === 0 ? new Map<string, string>() : await bodiesOf(userPaths)
+  return notes.map((held) => {
+    if (held.owner === 'agent') return held.note
+    const body = bodies.get(held.page.path)?.trim() ?? ''
+    const note: MemoryProviderReadNote = body === '' ? held.note : { ...held.note, details: body }
+    return note
+  })
+}

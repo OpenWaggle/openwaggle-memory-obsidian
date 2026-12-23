@@ -1,0 +1,236 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { chmod, mkdir, rename, symlink } from 'node:fs/promises'
+import path from 'node:path'
+import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
+import {
+  NOW,
+  PERSONAL,
+  SIGNAL,
+  type TestVault,
+  testVault,
+  writeNote,
+} from './support/test-vault.ts'
+
+const READ_AND_LIST = 0o555
+const OWNER_ALL = 0o755
+const DAY_MS = 86_400_000
+const vaults: TestVault[] = []
+
+async function vaultWith(options: Parameters<typeof testVault>[0] = {}) {
+  const vault = await testVault(options)
+  vaults.push(vault)
+  return vault
+}
+
+afterEach(async () => {
+  await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
+})
+
+describe("the agent's own pages (decision 24)", () => {
+  it('saves a note as a page in OpenWaggle/ named after it, and lists it back', async () => {
+    const vault = await vaultWith()
+
+    const saved = await vault.save(
+      writeNote({ id: 'n_1', text: 'Answers in Spanish.', details: 'Even when asked in English.' }),
+    )
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Answers in Spanish.md'])
+    expect(saved.note).toMatchObject({
+      id: 'n_1',
+      text: 'Answers in Spanish.',
+      details: 'Even when asked in English.',
+      folder: 'OpenWaggle',
+      openUrl: 'obsidian://open?vault=My%20Vault&file=OpenWaggle%2FAnswers%20in%20Spanish',
+    })
+    expect(saved.note.readOnly).toBeUndefined()
+    expect(await vault.list()).toEqual([saved.note])
+  })
+
+  it('names a clash with a short number', async () => {
+    const vault = await vaultWith()
+    await vault.write('OpenWaggle/Prefers tea.md', 'A page the user put there.')
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.save(writeNote({ id: 'n_2', text: 'Prefers tea' }))
+
+    expect(await vault.pages()).toEqual([
+      'OpenWaggle/Prefers tea 2.md',
+      'OpenWaggle/Prefers tea 3.md',
+      'OpenWaggle/Prefers tea.md',
+    ])
+    const notes = await vault.list()
+    expect(notes.find((note) => note.id === 'OpenWaggle/Prefers tea.md')?.readOnly).toBe(true)
+  })
+
+  it('keeps a page the agent wrote as its own after it is renamed or moved inside its folder', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await mkdir(vault.file('OpenWaggle/Drinks'))
+    await rename(vault.file('OpenWaggle/Prefers tea.md'), vault.file('OpenWaggle/Drinks/Tea.md'))
+
+    const [note] = await vault.list()
+    expect(note).toMatchObject({ id: 'n_1', text: 'Prefers tea', folder: 'OpenWaggle/Drinks' })
+    expect(note?.readOnly).toBeUndefined()
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers green tea' }))
+    expect(await vault.pages()).toEqual(['OpenWaggle/Drinks/Tea.md'])
+  })
+
+  it("reads a page moved out of the agent's folder as the user's, read-only", async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await rename(vault.file('OpenWaggle/Prefers tea.md'), vault.file('Prefers tea.md'))
+
+    const [note] = await vault.list()
+
+    expect(note).toMatchObject({ id: 'Prefers tea.md', readOnly: true, generatedBy: 'user' })
+    await expect(
+      vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
+    ).resolves.toEqual({ deleted: [] })
+  })
+
+  it('writes in the agent folder the user chose', async () => {
+    const vault = await vaultWith({ settings: { agentFolder: 'AI/Memory' } })
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    expect(await vault.pages()).toEqual(['AI/Memory/Prefers tea.md'])
+  })
+
+  it('replaces a corrected page with one named after the new text, leaving none of the old', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
+
+    const saved = await vault.save(writeNote({ id: 'n_1', text: 'Prefers coffee' }))
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers coffee.md'])
+    expect(saved.note.details).toBeUndefined()
+    expect(await vault.read('OpenWaggle/Prefers coffee.md')).not.toContain('Earl Grey')
+  })
+
+  it('takes over the name of the note a correction replaces', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    const saved = await vault.save(writeNote({ id: 'n_2', text: 'Prefers tea' }), {
+      replaces: ['n_1'],
+    })
+
+    expect(saved.replaced).toEqual(['n_1'])
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers tea.md'])
+    expect((await vault.list()).map((note) => note.id)).toEqual(['n_2'])
+  })
+
+  it('removes only its own pages', async () => {
+    const vault = await vaultWith()
+    await vault.write('Travel.md', 'Window seat.')
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    const result = await vault.provider.delete({
+      scope: PERSONAL,
+      ids: ['n_1', 'n_missing'],
+      signal: SIGNAL,
+    })
+
+    expect(result).toEqual({ deleted: ['n_1'] })
+    expect(await vault.pages()).toEqual(['Travel.md'])
+  })
+
+  it("writes nothing outside the agent's folder, so a vault whose top cannot be written still saves", async () => {
+    const vault = await vaultWith()
+    await mkdir(vault.file('OpenWaggle'))
+    await chmod(vault.vault, READ_AND_LIST)
+    try {
+      await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    } finally {
+      await chmod(vault.vault, OWNER_ALL)
+    }
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers tea.md'])
+  })
+
+  it('refuses to write through an agent folder that links out of the vault', async () => {
+    const vault = await vaultWith()
+    const outside = path.join(vault.folder, 'Elsewhere')
+    await mkdir(outside)
+    await symlink(outside, vault.file('OpenWaggle'))
+
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
+      'leads outside the vault',
+    )
+  })
+
+  it('pins its own page through its openwaggle property, keeping the rest', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
+
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL })
+
+    expect(await vault.read('OpenWaggle/Prefers tea.md')).toContain('openwaggle: always\n')
+    expect(await vault.list(PERSONAL, 'always')).toMatchObject([
+      { id: 'n_1', details: 'Earl Grey.', load: 'always' },
+    ])
+  })
+
+  it('lists expired pages only when asked, and the notes a Session saved', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_old', text: 'Until yesterday', expiresAt: NOW - DAY_MS }))
+    await vault.save(writeNote({ id: 'n_now', text: 'Current', sourceSessionId: 'session-a' }))
+
+    const current = await vault.provider.list({ scope: PERSONAL, signal: SIGNAL })
+    const expired = await vault.provider.list({
+      scope: PERSONAL,
+      expiry: 'expired',
+      signal: SIGNAL,
+    })
+    const bySession = await vault.provider.listBySourceSession?.({
+      sourceSessionId: 'session-a',
+      signal: SIGNAL,
+    })
+
+    expect(current.notes.map((note) => note.id)).toEqual(['n_now'])
+    expect(expired.notes.map((note) => note.id)).toEqual(['n_old'])
+    expect(bySession?.notes.map((entry) => [entry.scope, entry.note.id])).toEqual([
+      [PERSONAL, 'n_now'],
+    ])
+    expect(await vault.search('yesterday')).toEqual([])
+  })
+})
+
+describe('Project notes in the vault (decision 24)', () => {
+  const app: MemoryProviderScope = { kind: 'project', projectPath: '/code/app' }
+  const otherApp: MemoryProviderScope = { kind: 'project', projectPath: '/work/app' }
+
+  it("keeps a project's notes in OpenWaggle/Projects/<project name>/, apart from Personal notes", async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_p', text: 'Use bun run check' }), { scope: app })
+    await vault.save(writeNote({ id: 'n_q', text: 'Deploy on Fridays' }), { scope: otherApp })
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    expect(await vault.pages()).toEqual([
+      'OpenWaggle/Prefers tea.md',
+      'OpenWaggle/Projects/app 2/Deploy on Fridays.md',
+      'OpenWaggle/Projects/app/Use bun run check.md',
+    ])
+    expect((await vault.list(app)).map((note) => note.id)).toEqual(['n_p'])
+    expect((await vault.list(PERSONAL)).map((note) => note.id)).toEqual(['n_1'])
+    expect(await vault.search('bun')).toEqual([])
+    expect((await vault.search('bun', app)).map((result) => result.note.id)).toEqual(['n_p'])
+    expect((await vault.search('deploy', app)).map((result) => result.note.id)).toEqual([])
+  })
+
+  it('moves a note to Personal notes, leaving nothing in the project folder', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_p', text: 'Use bun run check' }), { scope: app })
+
+    await vault.provider.save({
+      scope: PERSONAL,
+      note: writeNote({ id: 'n_p', text: 'Use bun run check' }),
+      movedFrom: app,
+      signal: SIGNAL,
+    })
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Use bun run check.md'])
+    expect(await vault.list(app)).toEqual([])
+  })
+})

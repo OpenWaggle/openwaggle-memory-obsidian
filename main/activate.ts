@@ -1,0 +1,55 @@
+/**
+ * The extension's `trusted.main` module: registers the `obsidian` Memory provider. OpenWaggle
+ * unregisters it when the extension stops; the cleanup stops the vault watcher and the background
+ * meaning indexing, and closes the database.
+ */
+import type { ExtensionMainActivate, ExtensionSqliteSdk } from '@openwaggle/extension-sdk'
+import { openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
+import { createVaultProvider, type VaultDatabase } from './vault-provider.ts'
+import type { VaultLogger } from './vault-refresh.ts'
+
+async function openDatabase(sqlite: ExtensionSqliteSdk | undefined) {
+  if (sqlite === undefined) {
+    return {
+      kind: 'unavailable',
+      message: 'This version of OpenWaggle has no extension SQLite, which the vault index needs.',
+    } satisfies VaultDatabase
+  }
+  try {
+    return { kind: 'open', db: await openVaultDatabase(sqlite) } satisfies VaultDatabase
+  } catch (error) {
+    return {
+      kind: 'unavailable',
+      message: error instanceof Error ? error.message : 'The vault index cannot be opened.',
+    } satisfies VaultDatabase
+  }
+}
+
+/** Warnings name pages by path only, never their text. */
+const logger: VaultLogger = {
+  warn: (message, details) => {
+    console.warn(`[memory-obsidian] ${message}`, details)
+  },
+}
+
+export const activate: ExtensionMainActivate = async ({ sdk }) => {
+  const memory = sdk.memory
+  if (memory === undefined) return undefined
+  const database = await openDatabase(sdk.sqlite)
+  const vault = createVaultProvider({
+    database,
+    embeddings: sdk.embeddings,
+    notifyChanged: () => memory.notifyChanged(VAULT_PROVIDER_ID),
+    logger,
+  })
+  const unregister = memory.registerProvider(vault.provider)
+  // Builds the index and starts the watcher before the first Session asks, when a vault is chosen.
+  void vault.provider
+    .list({ scope: { kind: 'personal' }, load: 'always', signal: AbortSignal.timeout(120_000) })
+    .catch(() => undefined)
+  return async () => {
+    unregister()
+    vault.stop()
+    if (database.kind === 'open') await database.db.close().catch(() => undefined)
+  }
+}
