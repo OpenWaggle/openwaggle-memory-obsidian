@@ -24,7 +24,7 @@ interface Splice {
 
 const NOT_SPLICEABLE = Symbol('not spliceable')
 
-/** Where a node's text ends, its trailing comment included (`yaml`'s `[start, valueEnd, nodeEnd]`). */
+/** Where a node's text ends, trailing comment included (`yaml`'s `[start, valueEnd, nodeEnd]`). */
 function nodeEnd(range: readonly [number, number, number]) {
   const [, , end] = range
   return end

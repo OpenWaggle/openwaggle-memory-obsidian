@@ -68,31 +68,45 @@ Any other value, or no `openwaggle` key, leaves the page to search.
 
 ### On the agent's pages
 
-The agent's pages keep the fields of OpenWaggle's built-in store, Comb (an Open
-Knowledge Format 0.3 concept). The note's details are the page's text.
+The agent's pages read as the note in Obsidian. The note is the page's first line, and its details
+follow after a blank line. The header is flat, with short keys, because Obsidian's Properties
+view cuts long labels and can't edit nested values:
 
 | Key | Meaning |
 | --- | --- |
-| `type: Note` | An OKF concept |
-| `description` | The note, one line |
-| `generated.by`, `generated.at` | Who wrote the note (`openwaggle/agent`, or `human:user` for a note you wrote in Settings) and when it was last saved |
-| `verified.by`, `verified.at` | When you confirmed the note |
-| `x-openwaggle-id` | The note's ID. It marks the page as the agent's |
-| `x-openwaggle-created` | When the note was first saved |
-| `x-openwaggle-expires` | When the note stops applying |
-| `x-openwaggle-source-session` | The Session that saved it |
-| `x-openwaggle-imported-from` | The file it was imported from |
-| `status` | OKF's status. `deprecated`, or any value other than `stable` or `draft`, hides the note |
+| `memory-id` | The note's ID. It marks the page as the agent's |
+| `memory-saved` | When the note was last saved |
+| `memory-created` | When it was made, only when that was in another minute |
+| `memory-source` | The Session it was saved from |
+| `memory-author: user` | Only for a note you wrote in Settings |
+| `memory-confirmed` | When you confirmed it |
+| `memory-expires` | When it stops applying |
+| `memory-imported-from` | The other tool's file it was imported from |
+| `memory-environment` | Kept as the page has it |
+| `openwaggle: always` | Pinned |
+| `status` | OKF's status: `deprecated`, or any value other than `stable` or `draft`, hides the note |
 
-A page is the agent's while it carries `x-openwaggle-id` **and** lies in the agent's folder. You can
-rename it or move it to another folder inside the agent's folder and it stays the agent's. If you move
-it out, it becomes your page, read-only to the agent. Keys you or Obsidian add to the agent's pages
-are kept when the agent rewrites them.
+Times are local `YYYY-MM-DDTHH:mm`, the form Obsidian shows as a date and time. They are kept to
+the minute and have no time zone (see [the decision record](docs/decisions/0001-page-layout.md)).
+
+A page is the agent's while it carries `memory-id` **and** lies in the agent's folder. You can
+rename it or move it to another folder inside the agent's folder and it stays the agent's. If you
+move it out, it becomes your page, read-only to the agent. Keys you or Obsidian add are kept when
+the agent rewrites the page.
+
+Pages OpenWaggle wrote before 2026-12-18 carry Comb's fields (`type: Note`, `description`,
+`generated`, `x-openwaggle-id`…). They still read as the agent's, and a correction or a pin
+rewrites them in the layout above.
 
 The agent names its pages after the note (`OpenWaggle/Answers in Spanish.md`). Characters a file
 name or an Obsidian link can't hold are removed, the name is cut at about 60 characters, and a
 number follows it when another page has the name. A correction replaces the page, and renames it
 when it still has the name the agent gave it.
+
+### On your pages
+
+Your page's ID is its path in the vault, so renaming or moving it gives it a new ID. Its text is
+the file name and its details are the page.
 
 ### Project notes
 
@@ -140,6 +154,23 @@ asks you before the agent saves a note.
   the model is unavailable, search uses words only.
 - **Links:** each note links to `obsidian://open?vault=<vault>&file=<page>`. The manifest declares
   `"openUrlSchemes": ["obsidian"]`, so OpenWaggle asks you once before it opens Obsidian links.
+
+## Known limits
+
+- **Two OpenWaggle processes correcting the same page at once.** OpenWaggle may run the provider
+  both in the app and in its Session Host. Writes are serialized within one process, and two new
+  pages never overwrite each other (a new page is linked into place only when its name is free).
+  But if both processes correct, pin or remove the *same* page at the same moment, the last write
+  wins. The extension SDK has no lock that spans processes.
+- **Meaning search has no similarity floor.** When the model is ready, the pages nearest the query
+  in meaning join the word results even when they are only loosely related. A fixed floor isn't
+  principled for this model: `multilingual-e5-small` is trained with a low temperature, so its
+  cosine scores sit between about 0.7 and 1.0 for related and unrelated text alike, and only their
+  order is meaningful (the model card's FAQ says so). A floor would need measuring on real vaults.
+- **Times are kept to the minute, without a time zone,** so a vault synced across time zones reads
+  them shifted.
+- **The vault is never created.** A vault folder that is missing or unreadable makes the provider
+  unavailable until it is back.
 
 ## Building
 
@@ -190,6 +221,7 @@ await window.api.installExtension({
 | `settings/` | The settings section shown in Settings > Memory |
 | `shared/` | Page format, names, layout rules, settings and the database schema, used by both |
 | `tests/` | `bun test` suites and their support |
+| `docs/decisions/` | Design decisions, starting with the page layout |
 | `scripts/` | Build, local SDK build and the Node smoke test |
 
 ## License

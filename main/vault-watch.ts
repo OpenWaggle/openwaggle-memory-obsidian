@@ -19,7 +19,7 @@ const OWN_WRITE_MS = 3_000
 /** The longest the provider trusts the watcher alone. */
 export const WALK_AT_LEAST_EVERY_MS = 60_000
 
-/** Starts watching `root` and every folder below it; `onEvent` gets the path inside it, if known. */
+/** Watches `root` and every folder below it; `onEvent` gets the path inside it, if known. */
 export type WatchVault = (
   root: string,
   onEvent: (relativePath: string | null) => void,

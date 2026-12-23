@@ -1,7 +1,8 @@
 /**
- * A vault page cut into passages for search (OpenWaggle #622, decision 24): a long page ranks and shows by the
- * part that matched, not as one block. Passages follow the page's headings and paragraphs, a few
- * paragraphs each, so a passage reads on its own and fits what the meaning model takes in.
+ * A vault page cut into passages for search (OpenWaggle #622, decision 24): a long page ranks and
+ * shows by the part that matched, not as one block. Passages follow the page's headings and
+ * paragraphs, a few paragraphs each, so a passage reads on its own and fits what the meaning model
+ * takes in.
  */
 
 /** About a paragraph or three; well under the 512 tokens multilingual-e5-small reads. */

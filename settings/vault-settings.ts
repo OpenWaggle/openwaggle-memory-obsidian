@@ -33,7 +33,7 @@ type ChooseFolder = (input: {
   readonly defaultPath?: string
 }) => Promise<{ readonly path: string } | null>
 
-/** The Host's folder picker, when it has one (SDK 0.4.0); found at run time, so an older Host works. */
+/** The Host's folder picker (SDK 0.4.0), looked up at run time so an older Host still works. */
 function folderPicker(actions: object) {
   const choose: unknown = Reflect.get(actions, 'chooseFolder')
   if (typeof choose !== 'function') return null

@@ -31,7 +31,7 @@ export interface IndexedPage {
   readonly size: number
   readonly kind: IndexedPageKind
   readonly load: MemoryNoteLoadKind
-  /** The agent's note when the header carries one; whether it is the agent's depends on where it is. */
+  /** The agent's note when the header carries one; where the page is says if it is the agent's. */
   readonly agent: { readonly note: AgentNote; readonly retired: boolean } | null
 }
 
