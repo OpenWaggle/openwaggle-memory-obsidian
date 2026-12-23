@@ -1,0 +1,82 @@
+{
+  "$schema": "https://openwaggle.ai/schemas/openwaggle-extension-manifest-v1.schema.json",
+  "manifestVersion": 1,
+  "id": "openwaggle-memory-obsidian",
+  "name": "Obsidian Vault Memory",
+  "version": "0.1.0",
+  "description": "Memory over your existing Obsidian vault: every page is searchable, pinned pages load at the start, and the agent writes only its own pages in OpenWaggle/.",
+  "category": "memory",
+  "sdk": {
+    "openwaggle": ">=0.1.0 <0.2.0"
+  },
+  "sourceFiles": [
+    "package.json",
+    "main/activate.ts",
+    "main/page-backup.ts",
+    "main/projects.ts",
+    "main/vault-files.ts",
+    "main/vault-index.ts",
+    "main/vault-meaning.ts",
+    "main/vault-notes.ts",
+    "main/vault-provider.ts",
+    "main/vault-refresh.ts",
+    "main/vault-search.ts",
+    "main/vault-store.ts",
+    "main/vault-watch.ts",
+    "settings/vault-settings.ts",
+    "shared/agent-page.ts",
+    "shared/database.ts",
+    "shared/frontmatter-edit.ts",
+    "shared/layout.ts",
+    "shared/open-url.ts",
+    "shared/page-file.ts",
+    "shared/page-names.ts",
+    "shared/page-pin.ts",
+    "shared/passages.ts",
+    "shared/settings.ts",
+    "shared/yaml-header.ts"
+  ],
+  "builtArtifacts": ["package.json", "dist/main.mjs", "dist/settings.js"],
+  "install": {
+    "source": "prebuilt"
+  },
+  "trusted": {
+    "main": "dist/main.mjs"
+  },
+  "openUrlSchemes": ["obsidian"],
+  "capabilities": [
+    {
+      "id": "openwaggle.sqlite",
+      "methods": ["open", "query", "get", "run", "transaction", "migrate", "close"],
+      "scopes": ["app"]
+    },
+    {
+      "id": "openwaggle.embeddings",
+      "methods": ["info", "embed"],
+      "scopes": ["app"]
+    }
+  ],
+  "contributions": {
+    "memoryProviders": [
+      {
+        "id": "obsidian",
+        "name": "Obsidian vault",
+        "description": "Your existing Obsidian vault: every page is searchable, and the agent writes its own pages in OpenWaggle/.",
+        "storageKind": "local",
+        "scopes": ["personal", "project"],
+        "settingsSectionId": "obsidian.settings"
+      }
+    ],
+    "settingsSections": [
+      {
+        "id": "obsidian.settings",
+        "title": "Obsidian vault",
+        "runtime": "federated-module",
+        "execution": "host-renderer",
+        "entry": "dist/settings.js",
+        "capability": "openwaggle.sqlite",
+        "methods": ["open", "query", "get", "run", "transaction", "migrate", "close"]
+      }
+    ]
+  }
+}
