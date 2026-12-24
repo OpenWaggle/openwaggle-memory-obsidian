@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, realpath, rename, symlink, writeFile } from 'no
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import { putPageBytes } from '../main/vault-files.ts'
+import { INDEX_VERSION } from '../main/vault-index.ts'
 import type { WatchVault } from '../main/vault-watch.ts'
 import {
   NOW,
@@ -289,6 +290,25 @@ describe('pinning a page removed since the vault was read', () => {
       vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
     ).rejects.toThrow('The vault holds no note "Travel.md"')
     expect(await vault.exists('Travel.md')).toBe(false)
+  })
+})
+
+describe('an index another release built', () => {
+  it('is built again from the vault, unchanged pages included', async () => {
+    const vault = await testVault({ watch: QUIET_WATCH })
+    vaults.push(vault)
+    await vault.write('Travel.md', 'Window seat.')
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
+    // What a build that read the page differently left; the page itself is unchanged.
+    await vault.db.run("UPDATE pages SET kind = 'never'")
+    expect(await vault.list()).toEqual([])
+
+    await vault.db.run("UPDATE meta SET value = '0' WHERE key = 'index_version'")
+
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
+    expect(await vault.db.query("SELECT value FROM meta WHERE key = 'index_version'")).toEqual([
+      { value: String(INDEX_VERSION) },
+    ])
   })
 })
 

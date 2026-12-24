@@ -186,6 +186,8 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
    a database with a version but without the mark is taken for a development build's and built
    again. An older release refuses a database whose version is above its newest migration, saying
    the extension needs an update, and leaves it untouched.
+   A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
+   `main/vault-index.ts` instead, which empties the index so it is built again from the vault.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.
 3. Tag the merged commit and push the tag (an admin, per step 6):
 

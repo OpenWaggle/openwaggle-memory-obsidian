@@ -20,6 +20,14 @@ import { foldPath } from '../shared/layout.ts'
 /** Pages written per transaction, so a first index of a large vault is not one huge call. */
 const PAGES_PER_TRANSACTION = 100
 const ROOT_KEY = 'root'
+const INDEX_VERSION_KEY = 'index_version'
+
+/**
+ * The version of what the index holds for a page: its kind, load, agent note and passages. A page
+ * whose size and modification time are unchanged is never read again, so a release that reads or
+ * cuts pages differently raises this, and the index is built again from the vault.
+ */
+export const INDEX_VERSION = 1
 /**
  * How much of a user page's text a note carries as its details. OpenWaggle keeps the first 4,000
  * characters of a note's details and marks the note shortened, so a little more than that keeps
@@ -78,7 +86,8 @@ interface TextRow {
   readonly body: string
 }
 
-interface ValueRow {
+interface MetaRow {
+  readonly key: string
   readonly value: string
 }
 
@@ -207,12 +216,19 @@ export class VaultIndex {
   }
 
   /**
-   * Empties the index when it was built from another vault than `root`, and drops every page
-   * backup of another vault, so one vault's backup is never put back on another's page.
+   * Empties the index when it was built from another vault than `root`, or by a build whose
+   * `INDEX_VERSION` differs, and drops every page backup of another vault, so one vault's backup
+   * is never put back on another's page. True when it emptied the index.
    */
   async useRoot(root: string) {
-    const row = await this.db.get<ValueRow>('SELECT value FROM meta WHERE key = ?', [ROOT_KEY])
-    if (row?.value === root) return
+    const rows = await this.db.query<MetaRow>('SELECT key, value FROM meta WHERE key IN (?, ?)', [
+      ROOT_KEY,
+      INDEX_VERSION_KEY,
+    ])
+    const meta = new Map(rows.map((row) => [row.key, row.value]))
+    if (meta.get(ROOT_KEY) === root && meta.get(INDEX_VERSION_KEY) === String(INDEX_VERSION)) {
+      return false
+    }
     await this.db.transaction([
       { sql: 'DELETE FROM passages' },
       { sql: 'DELETE FROM pages' },
@@ -223,7 +239,13 @@ export class VaultIndex {
           ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
         params: [ROOT_KEY, root],
       },
+      {
+        sql: `INSERT INTO meta (key, value) VALUES (?, ?)
+          ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+        params: [INDEX_VERSION_KEY, String(INDEX_VERSION)],
+      },
     ])
+    return true
   }
 
   /** Each indexed page's size and modification time, by path. */

@@ -190,7 +190,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
       const opened = openDatabase()
       const settings = await readSettings(opened.db)
       const root = await openVaultRoot(settings.vaultPath)
-      await opened.index.useRoot(root)
+      const emptied = await opened.index.useRoot(root)
       // Before anything reads the vault, so a page a crash left cut short is never shown or
       // edited into a state its backup can no longer be put back over.
       const restored: string[] = []
@@ -212,7 +212,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
       watcher.ensure(root, layout)
       const walkKey = JSON.stringify([root, settings])
       const started = now()
-      if (walkKey !== walkedWith || watcher.needsWalk(started)) {
+      if (emptied || walkKey !== walkedWith || watcher.needsWalk(started)) {
         // Changes seen while the walk runs, as on a vault's long first walk, need another walk.
         watcher.walking()
         try {

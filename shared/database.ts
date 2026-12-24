@@ -4,10 +4,11 @@
  * the same name, so the Host gives them the same file; each `open` returns its own handle.
  *
  * - `settings`: the vault folder, the agent's folder and the folders left out (`settings.ts`).
- * - `meta`: which vault the index below was built from, and the mark `schema = vault-1` that every
+ * - `meta`: which vault the index below was built from and the `INDEX_VERSION` that built it
+ *   (`main/vault-index.ts`; a different one empties the index), and the mark `schema = vault-1` that every
  *   database a release made carries (a later migration never removes it).
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
- *   rebuilt from it when the vault changes (`main/vault-index.ts`).
+ *   rebuilt from it when the vault changes, independent of the schema version.
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
  * - `project_roots`: every `<agent folder>/Projects/` used, so none becomes Personal notes when
  *   the agent's folder changes.
