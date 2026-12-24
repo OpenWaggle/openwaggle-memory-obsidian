@@ -194,7 +194,8 @@ asks you before the agent saves a note.
 - **Two OpenWaggle processes correcting the same agent page at once.** OpenWaggle may run the
   provider both in the app and in its Session Host. Writes are serialized within one process, two
   new pages never overwrite each other (a new page is made only when its name is free), and a pin
-  in one process is never undone by the other (a backup younger than 30 seconds is left alone). But
+  in one process is never undone by the other (a backup younger than 30 seconds is left alone, and
+  a pin is refused while another write to the same page has not settled). But
   if both processes correct or remove the *same agent page* at the same moment, the later write
   replaces the earlier one. The extension SDK has no lock that spans processes.
 - **Meaning search has no similarity floor.** When the model is ready, the pages nearest the query
@@ -204,6 +205,10 @@ asks you before the agent saves a note.
   order is meaningful (the model card's FAQ says so). A floor would need measuring on real vaults.
 - **Times are kept to the minute, without a time zone,** so a vault synced across time zones reads
   them shifted.
+- **On a file system without hard links, a new page can briefly appear empty.** Some network
+  drives and FAT-formatted disks can't link a finished temporary file into place, so the agent's
+  new page is created at its name and then written. Obsidian or a sync tool may see it empty for a
+  moment, and a crash in between leaves it empty or cut short.
 - **The vault is never created.** A vault folder that is missing or unreadable makes the provider
   unavailable until it is back.
 

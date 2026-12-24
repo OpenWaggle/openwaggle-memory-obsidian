@@ -45,4 +45,6 @@ conversation.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
   could run in Obsidian. Leave the `OpenWaggle/` folder out of those plugins.
 - Times on the agent's pages are kept to the minute, without a time zone.
+- On a file system without hard links, a new page can briefly appear empty, or stay cut short
+  after a crash.
 - See the README for the full list.

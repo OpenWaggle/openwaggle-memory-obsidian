@@ -118,6 +118,7 @@ Required. The workflow file that runs is the one in the tagged commit, so its ow
 workflow skips it. This ruleset lets only repository admins create, move or delete `v*.*.*` tags.
 
 ```bash
+repo=OpenWaggle/openwaggle-memory-obsidian
 gh api --method POST "repos/$repo/rulesets" --input - <<'JSON'
 {
   "name": "Release tags",
@@ -139,6 +140,7 @@ pull request, and CI's `check` job must pass. Force pushes and deletion are refu
 an emergency bypass.
 
 ```bash
+repo=OpenWaggle/openwaggle-memory-obsidian
 gh api --method POST "repos/$repo/rulesets" --input - <<'JSON'
 {
   "name": "main",
