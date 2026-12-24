@@ -3,9 +3,11 @@ import {
   agentHolds,
   isFolderLeftOut,
   isPageLeftOut,
+  isWithin,
   scopeHolds,
   vaultLayout,
 } from '../shared/layout.ts'
+import { pathKey } from '../main/vault-index.ts'
 import { obsidianOpenUrl, vaultNameOf } from '../shared/open-url.ts'
 import {
   DEFAULT_SETTINGS,
@@ -33,6 +35,15 @@ describe('what the vault walk leaves out (decision 24)', () => {
     ['OpenWaggle', false],
   ])('decides whether %s is left out', (folder, leftOut) => {
     expect(isFolderLeftOut(layout, folder)).toBe(leftOut)
+  })
+
+  it('compares folders in composed form and without letter case', () => {
+    const accented = vaultLayout({ ...DEFAULT_SETTINGS, excludedFolders: ['R\u00e9unions'] })
+
+    expect(isFolderLeftOut(accented, 'Re\u0301unions')).toBe(true)
+    expect(isFolderLeftOut(accented, 'RE\u0301UNIONS/2026')).toBe(true)
+    expect(isWithin('Proje\u0301t/Plan.md', 'proj\u00e9t')).toBe(true)
+    expect(pathKey('Re\u0301unions/Plan.md')).toBe(pathKey('r\u00e9unions/plan.md'))
   })
 
   it('leaves out a page in any left-out folder on its path', () => {

@@ -73,6 +73,15 @@ describe('the provider reads every page of the vault (decision 24)', () => {
     expect(await vault.search('Keep')).toEqual([])
   })
 
+  it('leaves out a folder named in composed form when the disk holds it decomposed', async () => {
+    const vault = await vaultWith({ settings: { excludedFolders: ['R\u00e9unions'] } })
+    await vault.write('Re\u0301unions/Private.md', 'Board minutes')
+    await vault.write('Kept.md', 'Searchable page')
+
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Kept.md'])
+    expect(await vault.search('minutes')).toEqual([])
+  })
+
   it('loads pages marked openwaggle: always at the start, in full', async () => {
     const vault = await vaultWith()
     await vault.write('Me.md', '---\nopenwaggle: always\n---\nI live in Lisbon.\nI prefer tea.')

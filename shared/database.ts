@@ -107,6 +107,18 @@ export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
     name: 'every projects folder used',
     sql: ['CREATE TABLE project_roots (folder TEXT PRIMARY KEY)'],
   },
+  {
+    version: 4,
+    name: 'paths compared in composed form',
+    // The index's path keys were folded without Unicode normalization; the next operation builds
+    // the index again with `foldPath`. Backups and settings stay.
+    sql: [
+      'DELETE FROM passages',
+      'DELETE FROM pages',
+      'DELETE FROM passage_vectors',
+      "DELETE FROM meta WHERE key = 'root'",
+    ],
+  },
 ]
 
 /** Opens the extension's database and brings its schema up to date. */

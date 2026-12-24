@@ -6,7 +6,9 @@
  * folder changes, so a project's notes never become Personal notes. The rules here are pure: what a walk of the vault never enters, which pages a set of
  * notes holds, and which of those are the agent's.
  *
- * Names are compared without letter case, as the file systems of macOS and Windows compare them.
+ * Names are compared without letter case, as the file systems of macOS and Windows compare them,
+ * and in Unicode's composed form (NFC), so `Réunions` typed in the settings matches a folder macOS
+ * or a sync tool wrote decomposed (`Re\u0301unions`).
  */
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import type { VaultSettings } from './settings.ts'
@@ -29,9 +31,12 @@ export interface VaultLayout {
   readonly excludedFolders: readonly string[]
 }
 
-function folded(path: string) {
-  return path.toLowerCase()
+/** A path or name as the provider compares it: composed (NFC) and without letter case. */
+export function foldPath(path: string) {
+  return path.normalize('NFC').toLowerCase()
 }
+
+const folded = foldPath
 
 /** Whether `path` is `folder` or lies inside it; the vault's root (`''`) holds every path. */
 export function isWithin(path: string, folder: string) {

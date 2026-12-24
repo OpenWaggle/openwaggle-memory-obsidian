@@ -215,3 +215,27 @@ describe('a backup kept before backups had a vault (migration 2)', () => {
     sqlite.closeAll()
   })
 })
+
+describe('the index built before paths were compared in composed form (migration 4)', () => {
+  it('is emptied, so the next operation builds it again, and the backups stay', async () => {
+    const sqlite = createTestSqlite()
+    const db = await sqlite.open(VAULT_DATABASE)
+    await db.migrate(VAULT_MIGRATIONS.filter((migration) => migration.version < 4))
+    await db.run("INSERT INTO meta (key, value) VALUES ('root', '/Users/me/Vault')")
+    await db.run(
+      `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+        VALUES ('Re\u0301unions/Plan.md', 're\u0301unions/plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+    )
+    await db.run(
+      'INSERT INTO page_backup (root, path, content, written_at, kept) VALUES (?, ?, ?, ?, 1)',
+      ['/Users/me/Vault', 'Travel.md', encoder.encode(ORIGINAL), 1],
+    )
+
+    await db.migrate(VAULT_MIGRATIONS)
+
+    expect(await db.query('SELECT path FROM pages')).toEqual([])
+    expect(await db.query("SELECT value FROM meta WHERE key = 'root'")).toEqual([])
+    expect(await db.query('SELECT path FROM page_backup')).toEqual([{ path: 'Travel.md' }])
+    sqlite.closeAll()
+  })
+})

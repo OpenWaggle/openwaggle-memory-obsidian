@@ -10,7 +10,7 @@
  * not pages are not reported.
  */
 import { watch as nodeWatch } from 'node:fs'
-import { isHiddenName, isPageLeftOut, type VaultLayout } from '../shared/layout.ts'
+import { foldPath, isHiddenName, isPageLeftOut, type VaultLayout } from '../shared/layout.ts'
 
 /** How long a burst of changes is gathered before OpenWaggle is told once. */
 const DEBOUNCE_MS = 400
@@ -70,7 +70,7 @@ export function createVaultWatcher(input: {
     const name = pagePath.slice(pagePath.lastIndexOf('/') + 1)
     if (pagePath.split('/').some(isHiddenName) || !isPageOrFolder(name)) return false
     if (layout !== null && isPageLeftOut(layout, pagePath)) return false
-    const until = own.get(pagePath.toLowerCase())
+    const until = own.get(foldPath(pagePath))
     return until === undefined || until < input.now()
   }
 
@@ -119,7 +119,7 @@ export function createVaultWatcher(input: {
       for (const [pagePath, until] of own) if (until < now) own.delete(pagePath)
       for (const pagePath of paths) {
         // The page, and the folders a write may have made on the way to it.
-        const parts = pagePath.toLowerCase().split('/')
+        const parts = foldPath(pagePath).split('/')
         parts.forEach((_part, index) => {
           own.set(parts.slice(0, index + 1).join('/'), now + OWN_WRITE_MS)
         })

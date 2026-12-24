@@ -9,6 +9,7 @@
  * their projects.
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
+import { foldPath } from '../shared/layout.ts'
 import { pageFileStem } from '../shared/page-names.ts'
 
 const UNNAMED_PROJECT = 'Project'
@@ -35,10 +36,10 @@ export async function projectFolders(db: ExtensionSqliteDatabase) {
 export async function ensureProjectFolder(db: ExtensionSqliteDatabase, projectPath: string) {
   const known = await projectFolders(db)
   if (known.has(projectPath)) return known
-  const taken = new Set([...known.values()].map((name) => name.toLowerCase()))
+  const taken = new Set([...known.values()].map(foldPath))
   const stem = projectFolderName(projectPath)
   let name = stem
-  for (let number = FIRST_CLASH_NUMBER; taken.has(name.toLowerCase()); number += 1) {
+  for (let number = FIRST_CLASH_NUMBER; taken.has(foldPath(name)); number += 1) {
     name = `${stem} ${String(number)}`
   }
   await db.run('INSERT OR IGNORE INTO projects (project_path, folder) VALUES (?, ?)', [
@@ -61,7 +62,7 @@ export async function projectRoots(db: ExtensionSqliteDatabase) {
 /** Records `root` as a `Projects/` folder, once; returns every one recorded. */
 export async function recordProjectRoot(db: ExtensionSqliteDatabase, root: string) {
   const known = await projectRoots(db)
-  if (known.some((folder) => folder.toLowerCase() === root.toLowerCase())) return known
+  if (known.some((folder) => foldPath(folder) === foldPath(root))) return known
   await db.run('INSERT OR IGNORE INTO project_roots (folder) VALUES (?)', [root])
   return projectRoots(db)
 }

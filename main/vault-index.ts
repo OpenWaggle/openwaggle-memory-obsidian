@@ -15,6 +15,7 @@ import type {
   MemoryNoteLoadKind,
 } from '@openwaggle/extension-sdk'
 import type { AgentNote } from '../shared/agent-page.ts'
+import { foldPath } from '../shared/layout.ts'
 
 /** Pages written per transaction, so a first index of a large vault is not one huge call. */
 const PAGES_PER_TRANSACTION = 100
@@ -140,9 +141,9 @@ function pageOfRow(row: PageRow) {
   return page
 }
 
-/** A path as the index compares it: without letter case, as macOS and Windows compare names. */
+/** A path as the index compares it: composed (NFC) and without letter case (`foldPath`). */
 export function pathKey(pagePath: string) {
-  return pagePath.toLowerCase()
+  return foldPath(pagePath)
 }
 
 function writeStatements({ page, body, passages }: ReadPage) {

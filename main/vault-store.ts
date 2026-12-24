@@ -7,6 +7,7 @@
  */
 import type { ExtensionSqliteDatabase, MemoryNoteLoadKind } from '@openwaggle/extension-sdk'
 import { type AgentNote, rewriteAgentPage, serializeAgentPage } from '../shared/agent-page.ts'
+import { foldPath } from '../shared/layout.ts'
 import { PagePinError, withPagePin } from '../shared/page-file.ts'
 import { pageFileStem, pageTitle, uniquePageFileName } from '../shared/page-names.ts'
 import { rewriteUserPage } from './page-backup.ts'
@@ -53,8 +54,8 @@ function join(folder: string, name: string) {
 
 /** Whether `name` is the one OpenWaggle gives a page about `text`, a clash number included. */
 export function namedAfter(name: string, text: string) {
-  const stem = pageFileStem(text).toLowerCase()
-  const title = pageTitle(name).toLowerCase()
+  const stem = foldPath(pageFileStem(text))
+  const title = foldPath(pageTitle(name))
   if (title === stem) return true
   const suffix = title.startsWith(`${stem} `) ? title.slice(stem.length + 1) : ''
   return /^\d+$/.test(suffix)
@@ -63,9 +64,9 @@ export function namedAfter(name: string, text: string) {
 /** A free file name for `text` in `folder`, where the names in `freed` count as free. */
 async function freeName(root: string, folder: string, text: string, freed: readonly string[]) {
   const names = await folderFileNames(root, folder)
-  const free = new Set(freed.map((name) => name.toLowerCase()))
-  const taken = new Set(names.map((name) => name.toLowerCase()).filter((name) => !free.has(name)))
-  return uniquePageFileName(text, (name) => taken.has(name.toLowerCase()))
+  const free = new Set(freed.map(foldPath))
+  const taken = new Set(names.map(foldPath).filter((name) => !free.has(name)))
+  return uniquePageFileName(text, (name) => taken.has(foldPath(name)))
 }
 
 /**
@@ -82,7 +83,7 @@ async function writeNamedPage(
   for (let attempt = 1; ; attempt += 1) {
     const name = await freeName(root, folder, text, freed)
     const target = join(folder, name)
-    const existingName = freed.find((old) => old.toLowerCase() === name.toLowerCase())
+    const existingName = freed.find((old) => foldPath(old) === foldPath(name))
     try {
       if (existingName !== undefined) {
         const onto = join(folder, existingName)
@@ -109,7 +110,7 @@ async function writeAgentPage(
 ) {
   if (existing === undefined) {
     const freed = replaced
-      .filter((old) => folderOf(old.page.path).toLowerCase() === context.agentFolder.toLowerCase())
+      .filter((old) => foldPath(folderOf(old.page.path)) === foldPath(context.agentFolder))
       .map((old) => nameOf(old.page.path))
     return writeNamedPage(
       context.root,
@@ -131,11 +132,11 @@ async function writeAgentPage(
   const freed = [
     nameOf(path),
     ...replaced
-      .filter((old) => folderOf(old.page.path) === folder)
+      .filter((old) => foldPath(folderOf(old.page.path)) === foldPath(folder))
       .map((old) => nameOf(old.page.path)),
   ]
   const target = await writeNamedPage(context.root, folder, note.text, content, freed)
-  if (target.toLowerCase() !== path.toLowerCase()) await removePageFile(context.root, path)
+  if (foldPath(target) !== foldPath(path)) await removePageFile(context.root, path)
   return target
 }
 
@@ -171,7 +172,7 @@ export async function saveAgentNote(
   const removed: string[] = []
   for (const old of [...replaced, ...(movedFrom === undefined ? [] : [movedFrom])]) {
     // The written page may carry a replaced note's path, so it is kept rather than removed.
-    if (old.page.path.toLowerCase() === written.toLowerCase()) continue
+    if (foldPath(old.page.path) === foldPath(written)) continue
     await removePageFile(context.root, old.page.path)
     removed.push(old.page.path)
   }

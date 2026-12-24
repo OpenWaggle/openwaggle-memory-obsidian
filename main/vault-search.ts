@@ -7,7 +7,7 @@
  * there are any (`vault-meaning.ts`), join by reciprocal rank fusion.
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
-import type { ScopeFolders } from '../shared/layout.ts'
+import { foldPath, type ScopeFolders } from '../shared/layout.ts'
 
 const TITLE_WEIGHT = 4
 const TEXT_WEIGHT = 1
@@ -46,9 +46,7 @@ export function queryTerms(query: string) {
 }
 
 function likePrefix(folder: string) {
-  const escaped = folder
-    .toLowerCase()
-    .replace(/[\\%_]/g, (character) => `${LIKE_ESCAPE}${character}`)
+  const escaped = foldPath(folder).replace(/[\\%_]/g, (character) => `${LIKE_ESCAPE}${character}`)
   return `${escaped}/%`
 }
 
@@ -61,20 +59,20 @@ export function pathCondition(folders: ScopeFolders, column: string) {
     conditions.push(
       folders.within.length === 0 ? '0' : `(${folders.within.map(() => inFolder).join(' OR ')})`,
     )
-    for (const folder of folders.within) params.push(folder.toLowerCase(), likePrefix(folder))
+    for (const folder of folders.within) params.push(foldPath(folder), likePrefix(folder))
   }
   for (const folder of folders.outside) {
     conditions.push(`NOT ${inFolder}`)
-    params.push(folder.toLowerCase(), likePrefix(folder))
+    params.push(foldPath(folder), likePrefix(folder))
   }
   return { sql: conditions.length === 0 ? '1' : conditions.join(' AND '), params }
 }
 
 /** Whether a page's path lies in the searched folders, as `pathCondition` says in SQL. */
 export function inFolders(folders: ScopeFolders, pagePath: string) {
-  const key = pagePath.toLowerCase()
+  const key = foldPath(pagePath)
   const within = (folder: string) => {
-    const lower = folder.toLowerCase()
+    const lower = foldPath(folder)
     return key === lower || key.startsWith(`${lower}/`)
   }
   if (folders.within !== null && !folders.within.some(within)) return false
