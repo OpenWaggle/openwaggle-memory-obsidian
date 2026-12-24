@@ -18,6 +18,8 @@ Do these steps once, in order, from your own computer. You need:
   scope;
 - the GitHub CLI (`gh`), signed in as an admin of `OpenWaggle/openwaggle-memory-obsidian`.
 
+Steps 5 to 7 are repository settings; all of them are required before the first release.
+
 ### 1. Use npm 11.18.0 and sign in
 
 ```bash
@@ -81,31 +83,42 @@ npm trust list @openwaggle/memory-obsidian
 configuration per package. To change it, find its ID with `npm trust list`, remove it with
 `npm trust revoke @openwaggle/memory-obsidian --id <id>`, and run `npm trust github` again.
 
-### 5. Create the GitHub `npm` environment
+### 5. Create the GitHub `npm` environment, with a required reviewer
 
-The workflow's job runs in the `npm` environment, and npm only trusts a run from it. The
-environment allows release tags (`v*.*.*`), and `main` so the workflow can be run again by hand.
+The publish job runs in the `npm` environment, and npm only trusts a run from it. The environment
+allows release tags (`v*.*.*`), and `main` so the workflow can be run again by hand, and it waits
+for a maintainer to approve each publish. `prevent_self_review` is off so a maintainer may approve a
+release they tagged; turn it on once two people can approve.
 
 ```bash
 repo=OpenWaggle/openwaggle-memory-obsidian
-gh api --method PUT "repos/$repo/environments/npm" --input - <<'JSON'
-{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
+reviewer_id=$(gh api user --jq .id)   # or another maintainer: gh api users/<login> --jq .id
+gh api --method PUT "repos/$repo/environments/npm" --input - <<JSON
+{
+  "wait_timer": 0,
+  "prevent_self_review": false,
+  "reviewers": [{ "type": "User", "id": $reviewer_id }],
+  "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true }
+}
 JSON
 gh api --method POST "repos/$repo/environments/npm/deployment-branch-policies" \
   -f name='v*.*.*' -f type=tag
 gh api --method POST "repos/$repo/environments/npm/deployment-branch-policies" \
   -f name=main -f type=branch
+gh api "repos/$repo/environments/npm" --jq '.protection_rules'
 gh api "repos/$repo/environments/npm/deployment-branch-policies"
 ```
 
 The environment needs no secrets.
 
-### 6. Optional: only admins may create release tags
+### 6. Only admins may create release tags
 
-Anyone who can push a `v*.*.*` tag can publish. To keep that to admins:
+Required. The workflow file that runs is the one in the tagged commit, so its own "is the tag on
+`main`" check is not a guard against someone who can push a tag: they could tag a branch whose
+workflow skips it. This ruleset lets only repository admins create, move or delete `v*.*.*` tags.
 
 ```bash
-gh api --method POST "repos/OpenWaggle/openwaggle-memory-obsidian/rulesets" --input - <<'JSON'
+gh api --method POST "repos/$repo/rulesets" --input - <<'JSON'
 {
   "name": "Release tags",
   "target": "tag",
@@ -117,13 +130,57 @@ gh api --method POST "repos/OpenWaggle/openwaggle-memory-obsidian/rulesets" --in
 JSON
 ```
 
+`actor_id` 5 is GitHub's built-in admin repository role.
+
+### 7. `main` takes changes only through a pull request that passes CI
+
+Required. A release tag must be on `main`, so `main` holds only reviewed changes: every change is a
+pull request, and CI's `check` job must pass. Force pushes and deletion are refused. Admins keep
+an emergency bypass.
+
+```bash
+gh api --method POST "repos/$repo/rulesets" --input - <<'JSON'
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [{ "context": "check" }]
+      }
+    }
+  ],
+  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }]
+}
+JSON
+gh api "repos/$repo/rulesets" --jq '.[] | {name, target, enforcement}'
+```
+
+Raise `required_approving_review_count` to 1 once a second maintainer reviews pull requests.
+
 ## Each release
 
 1. On a branch, set the new version in both `package.json` and `openwaggle.extension.json`, and
    add a `## X.Y.Z` section at the top of `CHANGELOG.md`. Users read it, so say what changed for
    them in plain words.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.
-3. Tag the merged commit and push the tag:
+3. Tag the merged commit and push the tag (an admin, per step 6):
 
    ```bash
    git switch main
@@ -139,7 +196,8 @@ can neither publish nor write to the repository:
    or that differs from the version in `package.json` or the manifest. It installs with
    `--frozen-lockfile`, runs `bun run check`, packs the tarball, records its sha256, and takes the
    version's `CHANGELOG.md` section as the release notes.
-2. **Publish** (the `npm` environment, `id-token: write`): installs nothing of the project. It
+2. **Publish** (the `npm` environment, `id-token: write`): waits until a reviewer approves the
+   deployment under **Actions**, and installs nothing of the project. It
    installs npm 11.18.0, checks the tarball against the recorded sha256, and runs
    `npm publish <tarball> --provenance --access public --ignore-scripts`.
 3. **Create the GitHub release** (`contents: write`): with the notes from step 1.
