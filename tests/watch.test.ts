@@ -182,12 +182,17 @@ describe('what the watcher catches (review round 1)', () => {
     vaults.push(vault)
     await vault.list()
 
-    await vault.write('Travel.md', 'Window seat.')
-    await waitFor(() => notified > 0, 10_000)
+    // macOS may miss a change made right after a watch starts, so the page is written again each
+    // second until the watcher reports one.
+    for (let second = 0; second < 10; second += 1) {
+      await vault.write('Travel.md', `Window seat. ${String(second)}`)
+      await waitFor(() => notified > 0, 1000)
+      if (notified > 0) break
+    }
 
     expect(notified).toBeGreaterThan(0)
     expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
-  })
+  }, 15_000)
 })
 
 describe('an operation OpenWaggle gives up on', () => {
