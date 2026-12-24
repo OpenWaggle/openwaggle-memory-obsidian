@@ -210,14 +210,15 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
   const { path } = held.page
   try {
     if (held.owner === 'user') {
-      await rewriteUserPage({
+      const written = await rewriteUserPage({
         db: context.db,
         root: context.root,
         path,
         edit: (content) => withPagePin(content, pinned),
         now: context.now,
       })
-      return path
+      // The page went since the vault was read: nothing was pinned.
+      return written ? path : null
     }
     const content = await readPageToRewrite(context.root, path)
     const agent = held.page.agent

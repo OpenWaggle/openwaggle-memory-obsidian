@@ -277,6 +277,21 @@ describe('an agent page that grew past 2 MB since the vault was read', () => {
   })
 })
 
+describe('pinning a page removed since the vault was read', () => {
+  it('fails instead of reporting the pin done', async () => {
+    const vault = await testVault({ watch: QUIET_WATCH })
+    vaults.push(vault)
+    await vault.write('Travel.md', 'Window seat.')
+    await vault.list()
+    await vault.remove('Travel.md')
+
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow('The vault holds no note "Travel.md"')
+    expect(await vault.exists('Travel.md')).toBe(false)
+  })
+})
+
 describe('putting bytes back on a page', () => {
   it('never writes through a link or onto a page that is gone', async () => {
     const vault = await testVault()
