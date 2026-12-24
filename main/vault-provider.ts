@@ -27,7 +27,7 @@ import { readSettings, type VaultSettings } from '../shared/settings.ts'
 import { VAULT_PROVIDER_ID, VAULT_SETTINGS_SECTION_ID } from '../shared/database.ts'
 import { settlePageBackups } from './page-backup.ts'
 import { ensureProjectFolder, projectFolders, projectRoots, recordProjectRoot } from './projects.ts'
-import { openVaultRoot, VaultUnavailableError } from './vault-files.ts'
+import { openVaultRoot, pageStat, VaultUnavailableError } from './vault-files.ts'
 import { type IndexedPage, VaultIndex } from './vault-index.ts'
 import { createVaultMeaning } from './vault-meaning.ts'
 import {
@@ -45,7 +45,12 @@ import {
 } from './vault-refresh.ts'
 import { fused, wordSearch } from './vault-search.ts'
 import { deleteAgentNotes, saveAgentNote, setNoteLoad, type StoreContext } from './vault-store.ts'
-import { createVaultWatcher, nodeWatchVault, type WatchVault } from './vault-watch.ts'
+import {
+  createVaultWatcher,
+  nodeWatchVault,
+  type OwnWrite,
+  type WatchVault,
+} from './vault-watch.ts'
 
 const DEFAULT_SEARCH_LIMIT = 10
 const PERSONAL: MemoryProviderScope = { kind: 'personal' }
@@ -184,7 +189,14 @@ export function createVaultProvider(options: VaultProviderOptions) {
       const walkKey = JSON.stringify([root, settings])
       const started = now()
       if (walkKey !== walkedWith || watcher.needsWalk(started)) {
-        await refreshVaultIndex({ index: opened.index, root, layout, logger })
+        // Changes seen while the walk runs, as on a vault's long first walk, need another walk.
+        watcher.walking()
+        try {
+          await refreshVaultIndex({ index: opened.index, root, layout, logger })
+        } catch (error) {
+          watcher.walked(started, false)
+          throw error
+        }
         watcher.walked(started)
         walkedWith = walkKey
       }
@@ -210,7 +222,17 @@ export function createVaultProvider(options: VaultProviderOptions) {
 
   /** Records the pages a write touched, so the index and the watcher know them at once. */
   async function wrote(context: VaultContext, paths: readonly string[]) {
-    watcher.ownWrites(paths, now())
+    const writes = await Promise.all(
+      paths.map(async (pagePath) => {
+        const found = await pageStat(context.root, pagePath).catch(() => null)
+        const write: OwnWrite = {
+          path: pagePath,
+          stamp: found === null ? null : { modifiedAt: found.modifiedAt, size: found.size },
+        }
+        return write
+      }),
+    )
+    watcher.ownWrites(writes, now())
     await reindexPages({ index: context.index, root: context.root, paths, logger })
   }
 

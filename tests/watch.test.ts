@@ -1,9 +1,18 @@
 /**
- * The watcher, through a fake `fs.watch`, so the timing is the test's. Node's real recursive
- * watcher is checked by `scripts/smoke-node.mjs`, which loads the bundled module in Node.
+ * The watcher, mostly through a fake `fs.watch`, so the timing is the test's; one test runs the
+ * real one. Node's recursive watcher is also checked by `scripts/smoke-node.mjs`, which loads the
+ * bundled module in Node.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { WALK_AT_LEAST_EVERY_MS, type WatchVault } from '../main/vault-watch.ts'
+import { writeFile } from 'node:fs/promises'
+import { vaultLayout } from '../shared/layout.ts'
+import { DEFAULT_SETTINGS } from '../shared/settings.ts'
+import {
+  createVaultWatcher,
+  nodeWatchVault,
+  WALK_AT_LEAST_EVERY_MS,
+  type WatchVault,
+} from '../main/vault-watch.ts'
 import { NOW, type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
 const DEBOUNCED_MS = 600
@@ -12,13 +21,16 @@ const vaults: TestVault[] = []
 function fakeWatch() {
   const events: { onEvent?: (path: string | null) => void; onError?: (error: unknown) => void } = {}
   let closed = 0
+  let opened = 0
   const watch: WatchVault = (_root, onEvent, onError) => {
+    opened += 1
     events.onEvent = onEvent
     events.onError = onError
     return { close: () => (closed += 1) }
   }
   return {
     watch,
+    opened: () => opened,
     emit: (path: string | null) => events.onEvent?.(path),
     fail: () => events.onError?.(new Error('watch failed')),
     closed: () => closed,
@@ -27,6 +39,12 @@ function fakeWatch() {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Waits until `done()` holds, checking every 100 ms, for at most `ms`. */
+async function waitFor(done: () => boolean, ms: number) {
+  const until = Date.now() + ms
+  while (!done() && Date.now() < until) await wait(100)
 }
 
 async function watchedVault(now = () => NOW) {
@@ -112,6 +130,63 @@ describe('watching the vault (decision 24)', () => {
 
     expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
     expect(watcher.closed()).toBe(1)
+  })
+})
+
+describe('what the watcher catches (review round 1)', () => {
+  it('keeps a change seen during a walk for the next walk', () => {
+    const watcher = fakeWatch()
+    const watching = createVaultWatcher({
+      watch: watcher.watch,
+      onChanged: () => {},
+      now: () => NOW,
+    })
+    watching.ensure('/vault', vaultLayout(DEFAULT_SETTINGS))
+    watching.walking()
+
+    watcher.emit(null)
+    watching.walked(NOW)
+
+    expect(watching.needsWalk(NOW)).toBe(true)
+    watching.walking()
+    watching.walked(NOW)
+    expect(watching.needsWalk(NOW)).toBe(false)
+    watching.stop()
+  })
+
+  it("reports a person's edit seconds after the provider wrote the page", async () => {
+    const { vault, watcher, notified } = await watchedVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    await writeFile(vault.file('OpenWaggle/Prefers tea.md'), 'Edited in Obsidian at once, longer.')
+    watcher.emit('OpenWaggle/Prefers tea.md')
+    await wait(DEBOUNCED_MS)
+
+    expect(notified()).toBe(1)
+  })
+
+  it('opens the watcher again after it failed', async () => {
+    const { vault, watcher } = await watchedVault()
+    await vault.list()
+    watcher.fail()
+
+    await vault.list()
+
+    expect(watcher.opened()).toBe(2)
+    expect(watcher.closed()).toBe(1)
+  })
+
+  it('tells OpenWaggle about a page written outside it, through the real fs.watch', async () => {
+    let notified = 0
+    const vault = await testVault({ watch: nodeWatchVault, notifyChanged: () => (notified += 1) })
+    vaults.push(vault)
+    await vault.list()
+
+    await vault.write('Travel.md', 'Window seat.')
+    await waitFor(() => notified > 0, 10_000)
+
+    expect(notified).toBeGreaterThan(0)
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
   })
 })
 
