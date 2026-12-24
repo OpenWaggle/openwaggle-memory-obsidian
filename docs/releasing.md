@@ -182,9 +182,9 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
    add a `## X.Y.Z` section at the top of `CHANGELOG.md`. Users read it, so say what changed for
    them in plain words. A schema change after 0.1.0 is a new migration appended to
    `VAULT_MIGRATIONS` in `shared/database.ts`, with the next version number. Never edit version 1,
-   which installed databases already have, and never remove its `meta` mark (`schema = vault-1`):
-   a database with a version but without the mark is taken for a development build's and built
-   again. An older release refuses a database whose version is above its newest migration, saying
+   which installed databases already have, and never change the database's `application_id`
+   (`VAULT_APPLICATION_ID`, which version 1 sets): a database with a version but without it is
+   taken for a development build's and built again. An older release refuses a database whose version is above its newest migration, saying
    the extension needs an update, and leaves it untouched.
    A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
    `main/vault-index.ts` instead, which empties the index so it is built again from the vault.

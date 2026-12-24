@@ -1,6 +1,10 @@
 /** The extension's database: 0.1.0's schema, and a database a development build made before it. */
 import { afterEach, describe, expect, it } from 'bun:test'
-import type { ExtensionSqliteDatabase, MemoryProviderDefinition } from '@openwaggle/extension-sdk'
+import type {
+  ExtensionSqliteDatabase,
+  ExtensionSqliteParams,
+  MemoryProviderDefinition,
+} from '@openwaggle/extension-sdk'
 import { activate } from '../main/activate.ts'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -9,6 +13,7 @@ import { join } from 'node:path'
 import {
   NewerVaultDatabaseError,
   openVaultDatabase,
+  VAULT_APPLICATION_ID,
   VAULT_DATABASE,
   VAULT_MIGRATIONS,
 } from '../shared/database.ts'
@@ -35,6 +40,10 @@ async function schemaOf(db: ExtensionSqliteDatabase) {
     `SELECT type, name FROM sqlite_master
       WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE 'passages_fts_%' ORDER BY type, name`,
   )
+}
+
+async function applicationId(db: ExtensionSqliteDatabase) {
+  return (await db.get<{ application_id: number }>('PRAGMA application_id'))?.application_id
 }
 
 async function userVersion(db: ExtensionSqliteDatabase) {
@@ -71,10 +80,9 @@ describe('a new database', () => {
         (column) => column.name,
       ),
     ).toEqual(['root', 'path', 'content', 'intended', 'written_at', 'kept'])
-    // The mark of a database a release made.
-    expect(await db.query('SELECT key, value FROM meta')).toEqual([
-      { key: 'schema', value: 'vault-1' },
-    ])
+    // The mark of a database a release made, in the file's header.
+    expect(await applicationId(db)).toBe(VAULT_APPLICATION_ID)
+    expect(await db.query('SELECT key FROM meta')).toEqual([])
     // One project per folder name, compared in composed form and without letter case.
     await ensureProjectFolder(db, '/code/R\u00e9union')
     await expect(
@@ -168,9 +176,8 @@ describe('a database a development build made before 0.1.0', () => {
       { root: '/Users/me/Vault', path: 'Travel.md', kept: 0 },
     ])
     expect(await rebuilt.query('SELECT path FROM pages')).toEqual([])
-    expect(await rebuilt.query('SELECT key, value FROM meta')).toEqual([
-      { key: 'schema', value: 'vault-1' },
-    ])
+    expect(await rebuilt.query('SELECT key FROM meta')).toEqual([])
+    expect(await applicationId(rebuilt)).toBe(VAULT_APPLICATION_ID)
   })
 
   it('is built again at version 1 too, giving its backups the vault the index was built from', async () => {
@@ -366,5 +373,92 @@ describe('building a development database again', () => {
     expect(await db.query('SELECT path FROM pages')).toEqual([{ path: 'Plan.md' }])
     expect(await projectFolders(db)).toEqual(new Map([['/code/app', 'app']]))
     expect(await db.query('SELECT value FROM settings')).toEqual([{ value: '/Users/me/Vault' }])
+  })
+})
+
+describe('the mark of a database a release made', () => {
+  it('survives every row of meta being removed, so a later release is still refused', async () => {
+    const created = sqlite()
+    const db = await openVaultDatabase(created, NEXT_MIGRATIONS)
+    await db.run('DELETE FROM meta')
+    await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
+    const before = await dumpOf(db)
+
+    await expect(openVaultDatabase(created)).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+
+    expect(await dumpOf(await created.open(VAULT_DATABASE))).toEqual(before)
+  })
+
+  it('makes a database at a version above this build a newer release only when it is there', async () => {
+    const created = sqlite()
+    const db = await created.open(VAULT_DATABASE)
+    await db.run('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    await db.run('PRAGMA user_version = 7')
+
+    // No mark: a development build's, built again.
+    const rebuilt = await openVaultDatabase(created)
+    expect(await userVersion(rebuilt)).toBe(1)
+    expect(await rebuilt.query('SELECT value FROM settings')).toEqual([
+      { value: '/Users/me/Vault' },
+    ])
+
+    // With the mark: a newer release's, refused.
+    await rebuilt.run('PRAGMA user_version = 7')
+    await expect(openVaultDatabase(created)).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+    expect(await userVersion(rebuilt)).toBe(7)
+  })
+
+  it('is missing from a database a build before it marked in meta, which is built again', async () => {
+    const created = sqlite()
+    const db = await created.open(VAULT_DATABASE)
+    await db.transaction(
+      [VAULT_MIGRATIONS[0]?.sql ?? []].flat().map((sql) => ({
+        sql: sql.startsWith('PRAGMA application_id') ? 'SELECT 1' : sql,
+      })),
+    )
+    await db.run("INSERT INTO meta (key, value) VALUES ('schema', 'vault-1')")
+    await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    await db.run('PRAGMA user_version = 1')
+
+    const rebuilt = await openVaultDatabase(created)
+
+    expect(await applicationId(rebuilt)).toBe(VAULT_APPLICATION_ID)
+    expect(await rebuilt.query('SELECT key FROM meta')).toEqual([])
+    expect(await rebuilt.query('SELECT value FROM settings')).toEqual([
+      { value: '/Users/me/Vault' },
+    ])
+  })
+})
+
+describe('a development database another process builds again while this one reads it', () => {
+  it('is opened, never taken for a newer release', async () => {
+    const created = sqlite()
+    await developmentDatabase(created)
+    let raced = false
+    const racing = {
+      open: async (name: string) => {
+        const db = await created.open(name)
+        const handle: ExtensionSqliteDatabase = {
+          ...db,
+          get: async <Row>(sql: string, params?: ExtensionSqliteParams) => {
+            const row = await db.get<Row>(sql, params)
+            if (!raced) {
+              raced = true
+              // Right after this process's first read, another one builds the database again.
+              await openVaultDatabase(created)
+            }
+            return row
+          },
+        }
+        return handle
+      },
+    }
+
+    const db = await openVaultDatabase(racing)
+
+    expect(raced).toBe(true)
+    expect(await userVersion(db)).toBe(1)
+    expect(await projectFolders(db)).toEqual(new Map([['/code/app', 'app']]))
   })
 })

@@ -4,9 +4,11 @@
  * the same name, so the Host gives them the same file; each `open` returns its own handle.
  *
  * - `settings`: the vault folder, the agent's folder and the folders left out (`settings.ts`).
- * - `meta`: which vault the index below was built from and the `INDEX_VERSION` that built it
- *   (`main/vault-index.ts`; a different one empties the index), and the mark `schema = vault-1` that every
- *   database a release made carries (a later migration never removes it).
+ * - `meta`: which vault the index below was built from, and the `INDEX_VERSION` that built it
+ *   (`main/vault-index.ts`; a different one empties the index).
+ *
+ * A database a release made carries `VAULT_APPLICATION_ID` as SQLite's `application_id`, in the
+ * file's header, so no table change can remove it.
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
  *   rebuilt from it when the vault changes, independent of the schema version.
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
@@ -26,8 +28,13 @@ export const VAULT_PROVIDER_ID = 'obsidian'
 /** The settings section's contribution ID, the provider's `settingsSectionId`. */
 export const VAULT_SETTINGS_SECTION_ID = 'obsidian.settings'
 
-/** The `meta` row that marks a database a release made, from 0.1.0's version 1 on. */
-const SCHEMA_MARK = { key: 'schema', value: 'vault-1' } as const
+/**
+ * SQLite's `application_id` of a database a release made, from 0.1.0's version 1 on: `OWVM` in
+ * ASCII (0x4F57564D). It lives in the file header, is set in the same transaction as
+ * `user_version`, and survives every table change; no later migration changes it. A database with
+ * a `user_version` but another `application_id` is a development build's.
+ */
+export const VAULT_APPLICATION_ID = 0x4f_57_56_4d
 
 /**
  * The schema of 0.1.0, the first release, as one migration. Every statement may run again: the
@@ -94,7 +101,7 @@ const VAULT_SCHEMA: readonly string[] = [
     kept INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (root, path)
   )`,
-  `INSERT OR IGNORE INTO meta (key, value) VALUES ('${SCHEMA_MARK.key}', '${SCHEMA_MARK.value}')`,
+  `PRAGMA application_id = ${String(VAULT_APPLICATION_ID)}`,
 ]
 
 /**
@@ -136,8 +143,9 @@ const DEVELOPMENT_TABLES = [
   'page_backup_by_root',
 ]
 
-interface VersionRow {
-  readonly user_version: number | bigint
+interface HeaderRow {
+  readonly version: number | bigint | null
+  readonly mark: number | bigint | null
 }
 
 interface NameRow {
@@ -162,22 +170,19 @@ async function columnsOf(db: ExtensionSqliteDatabase, table: string) {
   return new Set(rows.map((row) => row.name))
 }
 
-async function hasSchemaMark(db: ExtensionSqliteDatabase) {
-  if (!(await tablesOf(db)).has('meta')) return false
-  const row = await db.get<{ readonly value: string }>('SELECT value FROM meta WHERE key = ?', [
-    SCHEMA_MARK.key,
-  ])
-  return row?.value === SCHEMA_MARK.value
-}
-
 /**
  * What made the database: nothing yet; a build from before 0.1.0 (a version without the release
- * mark); a release this build knows; or a newer release, with a version above `newest`.
+ * mark); a release this build knows; or a newer release, with a version above `newest`. The
+ * version and the mark are read in one statement, so another process's rebuild is seen whole.
  */
 async function stateOf(db: ExtensionSqliteDatabase, newest: number): Promise<DatabaseState> {
-  const version = Number((await db.get<VersionRow>('PRAGMA user_version'))?.user_version ?? 0)
+  const header = await db.get<HeaderRow>(
+    `SELECT (SELECT user_version FROM pragma_user_version) AS version,
+      (SELECT application_id FROM pragma_application_id) AS mark`,
+  )
+  const version = Number(header?.version ?? 0)
   if (version === 0) return { kind: 'new' }
-  if (!(await hasSchemaMark(db))) return { kind: 'development' }
+  if (Number(header?.mark ?? 0) !== VAULT_APPLICATION_ID) return { kind: 'development' }
   if (version > newest) return { kind: 'newer', version }
   return { kind: 'release' }
 }
@@ -257,11 +262,12 @@ async function rebuildDevelopmentDatabase(db: ExtensionSqliteDatabase) {
   const snapshot = await snapshotStatements(db)
   await db.transaction([
     { sql: 'CREATE TABLE IF NOT EXISTS main.meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)' },
-    { sql: 'CREATE TEMP TABLE guard (marks INTEGER NOT NULL CHECK (marks = 0))' },
     {
-      sql: 'INSERT INTO temp.guard SELECT count(*) FROM main.meta WHERE key = ?',
-      params: [SCHEMA_MARK.key],
+      sql: `CREATE TEMP TABLE guard (
+        mark INTEGER NOT NULL CHECK (mark != ${String(VAULT_APPLICATION_ID)})
+      )`,
     },
+    { sql: 'INSERT INTO temp.guard SELECT application_id FROM pragma_application_id' },
     ...snapshot,
     ...DEVELOPMENT_TABLES.map((table) => ({ sql: `DROP TABLE IF EXISTS main.${table}` })),
     ...VAULT_SCHEMA.map((sql) => ({ sql })),
@@ -275,7 +281,9 @@ async function prepareSchema(
   migrations: readonly ExtensionSqliteMigration[],
 ) {
   const newest = Math.max(0, ...migrations.map((migration) => migration.version))
-  const state = await stateOf(db, newest)
+  let state = await stateOf(db, newest)
+  // Read once more before refusing, so a moment's state is never taken for a newer release's.
+  if (state.kind === 'newer') state = await stateOf(db, newest)
   if (state.kind === 'newer') throw new NewerVaultDatabaseError(state.version)
   if (state.kind === 'development') {
     await rebuildDevelopmentDatabase(db).catch(async (error: unknown) => {

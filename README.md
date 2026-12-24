@@ -264,7 +264,7 @@ await window.api.installExtension({
 ```
 
 A database a development build from before 0.1.0 made (one with a schema version but without the
-`schema = vault-1` mark that 0.1.0 writes in `meta`) is built again when the extension opens it,
+`application_id` 0.1.0 sets) is built again when the extension opens it,
 in one transaction. It keeps
 the settings, each project's folder (the first of two projects that shared a folder name), the
 `Projects/` folders used and the page backups that name their vault, or whose vault the old index
