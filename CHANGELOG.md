@@ -20,7 +20,8 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages
   inside the folder, and they stay the agent's. Your other pages are read-only to the agent.
 - **Each project gets its own folder,** `OpenWaggle/Projects/<project>/`. A project's Sessions see
-  your vault and that folder, and never another project's notes.
+  your vault and that folder, and never another project's notes. This takes an OpenWaggle that
+  asks extensions for a project's notes; the current one uses them for Personal notes only.
 - **Notes open in Obsidian.** Each note links to its page in Obsidian. OpenWaggle asks you once
   before it opens Obsidian links.
 - **Changes you make in Obsidian show up on their own,** within a few seconds. Obsidian doesn't
@@ -32,11 +33,15 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
 - Folders you leave out in the settings, and pages marked `openwaggle: never`.
 - Files that aren't `.md`, files over 2 MB, and anything outside the vault, even through a link.
 
-The search index lives in OpenWaggle's data folder, never in your vault, and your pages never
-leave your computer.
+The search index lives in OpenWaggle's data folder, never in your vault, and it is built on your
+computer. The pages the agent loads or finds go to your model provider, like the rest of a
+conversation.
 
 ### Known limits
 
-- If two OpenWaggle processes change the same page at the same moment, the last change wins.
+- If the app and its Session Host correct the same agent page at the same moment, the later
+  correction wins. A pin is never undone by the other process.
+- With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
+  could run in Obsidian. Leave the `OpenWaggle/` folder out of those plugins.
 - Times on the agent's pages are kept to the minute, without a time zone.
 - See the README for the full list.

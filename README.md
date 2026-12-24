@@ -129,7 +129,12 @@ result also shows the passage that matched, as written.
 
 A project's notes live in `OpenWaggle/Projects/<project folder name>/`. A project's Sessions search
 your vault and that folder. Chats leave out every project's folder, and so do other projects. Two
-projects whose folders share a name get `app` and `app 2`.
+projects whose folders share a name get `app` and `app 2`. If you change the agent's folder, the
+old `Projects/` folder stays with its projects and out of Chats.
+
+Project notes depend on OpenWaggle asking the provider for a project's notes. The current
+OpenWaggle doesn't yet: it uses extension providers for Personal notes only, so this part is tested
+here but hasn't run end to end inside OpenWaggle.
 
 ## Privacy: what is read
 
@@ -154,6 +159,16 @@ vault empties it. Meaning search uses OpenWaggle's local embedding model, so pag
 your computer. OpenWaggle removes secrets (API keys, tokens) from what the provider returns before
 the model sees it. The files themselves stay as they are.
 
+**Obsidian plugins that run code**: the agent writes what a conversation gives it, so a page of
+its could hold code that an Obsidian plugin runs. Dataview runs a `dataviewjs` block when Obsidian
+shows the page, and Templater runs the `<% %>` commands in a new file when **Trigger Templater on
+new file creation** is on. Keep the agent's folder (`OpenWaggle/`) out of those plugins: turn
+Templater's trigger off or keep it away from that folder, and turn off Dataview's **Enable
+JavaScript queries** unless you need them.
+
+**Sent to your model**: like the rest of a conversation, the pinned pages and the pages a search
+finds go to the model provider the Session uses.
+
 Notes from this provider count as outside content (ADR 0088): after a Run reads one, OpenWaggle
 asks you before the agent saves a note.
 
@@ -175,11 +190,12 @@ asks you before the agent saves a note.
 
 ## Known limits
 
-- **Two OpenWaggle processes correcting the same page at once.** OpenWaggle may run the provider
-  both in the app and in its Session Host. Writes are serialized within one process, and two new
-  pages never overwrite each other (a new page is linked into place only when its name is free).
-  But if both processes correct, pin or remove the *same* page at the same moment, the last write
-  wins. The extension SDK has no lock that spans processes.
+- **Two OpenWaggle processes correcting the same agent page at once.** OpenWaggle may run the
+  provider both in the app and in its Session Host. Writes are serialized within one process, two
+  new pages never overwrite each other (a new page is made only when its name is free), and a pin
+  in one process is never undone by the other (a backup younger than 30 seconds is left alone). But
+  if both processes correct or remove the *same agent page* at the same moment, the later write
+  replaces the earlier one. The extension SDK has no lock that spans processes.
 - **Meaning search has no similarity floor.** When the model is ready, the pages nearest the query
   in meaning join the word results even when they are only loosely related. A fixed floor isn't
   principled for this model: `multilingual-e5-small` is trained with a low temperature, so its
