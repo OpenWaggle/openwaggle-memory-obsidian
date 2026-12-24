@@ -493,3 +493,49 @@ describe("0.1.0's version 1", () => {
     ])
   })
 })
+
+/** A Host whose `migrate` fails the first `failures` times. */
+function failingMigrate(created: ReturnType<typeof createTestSqlite>, failures: number) {
+  let failed = 0
+  return {
+    open: async (name: string) => {
+      const db = await created.open(name)
+      const handle: ExtensionSqliteDatabase = {
+        ...db,
+        migrate: async (migrations) => {
+          if (failed < failures) {
+            failed += 1
+            throw new Error(`database is locked (${String(failed)})`)
+          }
+          return db.migrate(migrations)
+        },
+      }
+      return handle
+    },
+  }
+}
+
+describe('an open that fails once', () => {
+  it('is tried again, and the first failure is reported', async () => {
+    const heard: unknown[] = []
+
+    const db = await openVaultDatabase(failingMigrate(sqlite(), 1), undefined, (error) =>
+      heard.push(error),
+    )
+
+    expect(await userVersion(db)).toBe(1)
+    expect(heard.map((error) => (error as Error).message)).toEqual(['database is locked (1)'])
+  })
+
+  it('keeps both failures when the second try fails too', async () => {
+    const opening = openVaultDatabase(failingMigrate(sqlite(), 2))
+
+    await expect(opening).rejects.toBeInstanceOf(AggregateError)
+    const error = (await opening.catch((caught: unknown) => caught)) as AggregateError
+    expect(error.message).toBe('database is locked (2)')
+    expect(error.errors.map((each: Error) => each.message)).toEqual([
+      'database is locked (1)',
+      'database is locked (2)',
+    ])
+  })
+})

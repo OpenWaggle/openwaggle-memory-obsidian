@@ -8,6 +8,13 @@ import { openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
 import { createVaultProvider, type VaultDatabase } from './vault-provider.ts'
 import type { VaultLogger } from './vault-refresh.ts'
 
+/** Warnings name pages by path only, never their text. */
+const logger: VaultLogger = {
+  warn: (message, details) => {
+    console.warn(`[memory-obsidian] ${message}`, details)
+  },
+}
+
 async function openDatabase(sqlite: ExtensionSqliteSdk | undefined) {
   if (sqlite === undefined) {
     return {
@@ -16,20 +23,18 @@ async function openDatabase(sqlite: ExtensionSqliteSdk | undefined) {
     } satisfies VaultDatabase
   }
   try {
-    return { kind: 'open', db: await openVaultDatabase(sqlite) } satisfies VaultDatabase
+    const db = await openVaultDatabase(sqlite, undefined, (error) => {
+      logger.warn('Opening the vault index failed once; trying again', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
+    return { kind: 'open', db } satisfies VaultDatabase
   } catch (error) {
     return {
       kind: 'unavailable',
       message: error instanceof Error ? error.message : 'The vault index cannot be opened.',
     } satisfies VaultDatabase
   }
-}
-
-/** Warnings name pages by path only, never their text. */
-const logger: VaultLogger = {
-  warn: (message, details) => {
-    console.warn(`[memory-obsidian] ${message}`, details)
-  },
 }
 
 export const activate: ExtensionMainActivate = async ({ sdk }) => {

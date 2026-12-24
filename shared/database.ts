@@ -295,21 +295,33 @@ async function prepareSchema(
   await db.migrate(migrations)
 }
 
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * Opens the extension's database and brings its schema up to date. A database a build from
  * before 0.1.0 made is built again first (`rebuildDevelopmentDatabase`). One a newer version of
  * the extension migrated is never changed: `NewerVaultDatabaseError`.
+ *
+ * A first failure is tried once more, as another process may have been setting up the same file
+ * at that moment; `onRetry` hears of it. When the second try fails too, an `AggregateError` with
+ * the second try's message holds both.
  */
 export async function openVaultDatabase(
   sqlite: { readonly open: (name: string) => Promise<ExtensionSqliteDatabase> },
   migrations: readonly ExtensionSqliteMigration[] = VAULT_MIGRATIONS,
+  onRetry?: (error: unknown) => void,
 ) {
   const db = await sqlite.open(VAULT_DATABASE)
   try {
-    await prepareSchema(db, migrations).catch(async (error: unknown) => {
-      if (error instanceof NewerVaultDatabaseError) throw error
-      // Another process may have been setting up the same file at that moment: once more.
-      await prepareSchema(db, migrations)
+    await prepareSchema(db, migrations).catch(async (first: unknown) => {
+      if (first instanceof NewerVaultDatabaseError) throw first
+      onRetry?.(first)
+      await prepareSchema(db, migrations).catch((second: unknown) => {
+        if (second instanceof NewerVaultDatabaseError) throw second
+        throw new AggregateError([first, second], messageOf(second))
+      })
     })
   } catch (error) {
     await db.close().catch(() => undefined)
