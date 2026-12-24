@@ -8,7 +8,8 @@
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
  *   rebuilt from it when the vault changes (`main/vault-index.ts`).
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
- * - `page_backup`: a page the user wrote, kept while a pin rewrites it in place.
+ * - `page_backup`: a page the user wrote, kept while a pin rewrites it in place, by vault root and
+ *   path, with the bytes the pin meant to write (`main/page-backup.ts`).
  */
 import type { ExtensionSqliteDatabase, ExtensionSqliteMigration } from '@openwaggle/extension-sdk'
 
@@ -75,6 +76,28 @@ export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
         written_at REAL NOT NULL,
         kept INTEGER NOT NULL DEFAULT 0
       )`,
+    ],
+  },
+  {
+    version: 2,
+    name: 'page backups by vault',
+    sql: [
+      `CREATE TABLE page_backup_by_root (
+        root TEXT NOT NULL,
+        path TEXT NOT NULL,
+        content BLOB NOT NULL,
+        intended BLOB,
+        written_at REAL NOT NULL,
+        kept INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (root, path)
+      )`,
+      // A backup from before kept no vault: it belongs to the vault the index was built from.
+      `INSERT INTO page_backup_by_root (root, path, content, intended, written_at, kept)
+        SELECT coalesce((SELECT value FROM meta WHERE key = 'root'), ''), path, content, NULL,
+          written_at, kept
+        FROM page_backup`,
+      'DROP TABLE page_backup',
+      'ALTER TABLE page_backup_by_root RENAME TO page_backup',
     ],
   },
 ]

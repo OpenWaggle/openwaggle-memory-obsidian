@@ -215,7 +215,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
         ? context.layout.projectFolderOf(scope.projectPath)
         : context.layout.agentFolder
     if (agentFolder === null) throw new Error('The project has no folder in the vault.')
-    for (const settled of await settlePageBackups(context.db, context.root)) {
+    for (const settled of await settlePageBackups(context.db, context.root, context.now)) {
       logger.warn('Settled a vault page backup a write left', settled)
     }
     const store: StoreContext = {

@@ -199,7 +199,10 @@ export class VaultIndex {
     this.db = db
   }
 
-  /** Empties the index when it was built from another vault than `root`. */
+  /**
+   * Empties the index when it was built from another vault than `root`, and drops every page
+   * backup of another vault, so one vault's backup is never put back on another's page.
+   */
   async useRoot(root: string) {
     const row = await this.db.get<ValueRow>('SELECT value FROM meta WHERE key = ?', [ROOT_KEY])
     if (row?.value === root) return
@@ -207,7 +210,7 @@ export class VaultIndex {
       { sql: 'DELETE FROM passages' },
       { sql: 'DELETE FROM pages' },
       { sql: 'DELETE FROM passage_vectors' },
-      { sql: 'DELETE FROM page_backup WHERE kept = 1' },
+      { sql: 'DELETE FROM page_backup WHERE root != ?', params: [root] },
       {
         sql: `INSERT INTO meta (key, value) VALUES (?, ?)
           ON CONFLICT (key) DO UPDATE SET value = excluded.value`,

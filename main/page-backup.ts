@@ -1,9 +1,17 @@
 /**
  * The one change the provider makes to a page the user wrote (OpenWaggle #622, decision 24): its
  * pin, written in place so the file keeps its mode and creation time. Writing in place truncates
- * the page first, so its path and bytes wait in the extension's database (OpenWaggle's data
- * folder, never the vault) until the page is written. A backup a crash or a failed put-back left
- * is put back before the next write, unless the person changed the page since.
+ * the page first, so its bytes, and the bytes the pin means to write, wait in the extension's
+ * database (OpenWaggle's data folder, never the vault) until the page is written, keyed by the
+ * vault's root and the page's path.
+ *
+ * A backup a crash or a failed put-back left is put back before a later write only when the page
+ * still looks like that write's leftovers: the page is the start of what the write meant to put
+ * there (an interrupted write leaves that), and it was last modified around the time the backup
+ * was taken. A page modified before the backup, or well after it, or holding anything else, was
+ * changed by someone else, and the backup is kept instead. A backup taken moments ago may belong
+ * to a write still running in another OpenWaggle process (the app and its Session Host each run
+ * the provider), so it is left alone until it is older than `IN_FLIGHT_MS`.
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { lstat } from 'node:fs/promises'
@@ -16,27 +24,39 @@ import {
   rewritePageInPlace,
 } from './vault-files.ts'
 
-/**
- * A page modified up to this long after its backup was written was modified by the write that
- * failed; one modified later was changed by the person, so the backup is not put back over it.
- */
-const FAILED_WRITE_WINDOW_MS = 60_000
+/** A page modified this long after its backup was taken was modified by someone else. */
+const FAILED_WRITE_WINDOW_MS = 10_000
+/** How far a file system's coarse modification time (FAT keeps 2 s) may fall before the backup. */
+const MODIFIED_TIME_SLACK_MS = 2_000
+/** A backup younger than this may belong to a write still running, in this process or another. */
+export const IN_FLIGHT_MS = 30_000
 const UTF8_BYTE_ORDER_MARK = [0xef, 0xbb, 0xbf] as const
 
 interface BackupRow {
   readonly path: string
   readonly content: Uint8Array
+  readonly intended: Uint8Array | null
   readonly written_at: number
 }
 
 /** What became of a backup a write left. */
 export type SettledBackup = {
-  readonly outcome: 'restored' | 'matched' | 'gone' | 'kept'
+  /**
+   * `restored`: put back over a failed write's leftovers. `matched`: the page already holds it.
+   * `written`: the page holds what the write meant to write. `gone`: the page is gone. `kept`: the
+   * page was changed by someone else, so the backup stays but stops nothing.
+   */
+  readonly outcome: 'restored' | 'matched' | 'written' | 'gone' | 'kept'
   readonly path: string
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array) {
   return left.length === right.length && left.every((byte, index) => byte === right[index])
+}
+
+/** Whether `bytes` is the start of `whole`, as a write cut short leaves a file. */
+function isStartOf(bytes: Uint8Array, whole: Uint8Array) {
+  return bytes.length <= whole.length && bytes.every((byte, index) => byte === whole[index])
 }
 
 function startsWithByteOrderMark(bytes: Uint8Array) {
@@ -52,36 +72,70 @@ async function modifiedMs(root: string, pagePath: string) {
   }
 }
 
-async function settleOne(db: ExtensionSqliteDatabase, root: string, row: BackupRow) {
+/** Whether the page now is what a failed write of this backup left, so the backup goes back. */
+async function leftByFailedWrite(root: string, row: BackupRow, page: Uint8Array) {
+  if (row.intended !== null && !isStartOf(page, new Uint8Array(row.intended))) return false
+  const modified = await modifiedMs(root, row.path)
+  return (
+    modified !== null &&
+    modified >= row.written_at - MODIFIED_TIME_SLACK_MS &&
+    modified <= row.written_at + FAILED_WRITE_WINDOW_MS
+  )
+}
+
+async function outcomeOf(root: string, row: BackupRow) {
   const original = new Uint8Array(row.content)
-  const now = await readPageBytes(root, row.path)
+  const page = await readPageBytes(root, row.path)
   let outcome: SettledBackup['outcome']
-  if (now === null) outcome = 'gone'
-  else if (sameBytes(now, original)) outcome = 'matched'
-  else if (((await modifiedMs(root, row.path)) ?? 0) > row.written_at + FAILED_WRITE_WINDOW_MS) {
-    outcome = 'kept'
-  } else {
+  if (page === null) outcome = 'gone'
+  else if (sameBytes(page, original)) outcome = 'matched'
+  else if (row.intended !== null && sameBytes(page, new Uint8Array(row.intended))) {
+    outcome = 'written'
+  } else if (await leftByFailedWrite(root, row, page)) {
     await putPageBytes(root, row.path, original)
     outcome = 'restored'
-  }
-  if (outcome === 'kept') {
-    // The person changed the page since; the backup stays, but no longer stops writes.
-    await db.run('UPDATE page_backup SET kept = 1 WHERE path = ?', [row.path])
   } else {
-    await db.run('DELETE FROM page_backup WHERE path = ?', [row.path])
+    outcome = 'kept'
+  }
+  return outcome
+}
+
+async function settleOne(db: ExtensionSqliteDatabase, root: string, row: BackupRow) {
+  const outcome = await outcomeOf(root, row)
+  if (outcome === 'kept') {
+    // Someone changed the page since; the backup stays, but no longer stops writes.
+    await db.run('UPDATE page_backup SET kept = 1 WHERE root = ? AND path = ?', [root, row.path])
+  } else {
+    await db.run('DELETE FROM page_backup WHERE root = ? AND path = ?', [root, row.path])
   }
   const settled: SettledBackup = { outcome, path: row.path }
   return settled
 }
 
-/** Settles every backup a write left; returns what became of each. */
-export async function settlePageBackups(db: ExtensionSqliteDatabase, root: string) {
+/**
+ * Settles every backup a write left in the vault at `root`, except those younger than
+ * `IN_FLIGHT_MS` at `now`; returns what became of each.
+ */
+export async function settlePageBackups(db: ExtensionSqliteDatabase, root: string, now: number) {
   const rows = await db.query<BackupRow>(
-    'SELECT path, content, written_at FROM page_backup WHERE kept = 0',
+    `SELECT path, content, intended, written_at FROM page_backup
+      WHERE root = ? AND kept = 0 AND written_at <= ?`,
+    [root, now - IN_FLIGHT_MS],
   )
   const settled: SettledBackup[] = []
   for (const row of rows) settled.push(await settleOne(db, root, row))
   return settled
+}
+
+function forget(input: {
+  readonly db: ExtensionSqliteDatabase
+  readonly root: string
+  readonly path: string
+}) {
+  return input.db.run('DELETE FROM page_backup WHERE root = ? AND path = ?', [
+    input.root,
+    input.path,
+  ])
 }
 
 /**
@@ -102,14 +156,21 @@ export async function rewriteUserPage(input: {
   const text = decoded.startsWith(BYTE_ORDER_MARK) ? decoded.slice(BYTE_ORDER_MARK.length) : decoded
   const edited = input.edit(text)
   if (edited === text) return true
+  const hadByteOrderMark = startsWithByteOrderMark(original)
+  const intended = new TextEncoder().encode(
+    hadByteOrderMark && !edited.startsWith(BYTE_ORDER_MARK)
+      ? `${BYTE_ORDER_MARK}${edited}`
+      : edited,
+  )
   await input.db.run(
-    `INSERT INTO page_backup (path, content, written_at, kept) VALUES (?, ?, ?, 0)
-      ON CONFLICT (path) DO UPDATE SET content = excluded.content,
-        written_at = excluded.written_at, kept = 0`,
-    [input.path, original, input.now],
+    `INSERT INTO page_backup (root, path, content, intended, written_at, kept)
+      VALUES (?, ?, ?, ?, ?, 0)
+      ON CONFLICT (root, path) DO UPDATE SET content = excluded.content,
+        intended = excluded.intended, written_at = excluded.written_at, kept = 0`,
+    [input.root, input.path, original, intended, input.now],
   )
   try {
-    await rewritePageInPlace(input.root, input.path, edited, startsWithByteOrderMark(original))
+    await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
   } catch (error) {
     // A write that failed before touching the page (a read-only page) left it as it was.
     const intact =
@@ -127,11 +188,9 @@ export async function rewriteUserPage(input: {
         { cause: error },
       )
     }
-    await input.db
-      .run('DELETE FROM page_backup WHERE path = ?', [input.path])
-      .catch(() => undefined)
+    await forget(input).catch(() => undefined)
     throw error
   }
-  await input.db.run('DELETE FROM page_backup WHERE path = ?', [input.path])
+  await forget(input)
   return true
 }
