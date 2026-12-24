@@ -283,16 +283,21 @@ async function prepareSchema(
 ) {
   const newest = Math.max(0, ...migrations.map((migration) => migration.version))
   let state = await stateOf(db, newest)
-  // Read once more before refusing, so a moment's state is never taken for a newer release's.
-  if (state.kind === 'newer') state = await stateOf(db, newest)
-  if (state.kind === 'newer') throw new NewerVaultDatabaseError(state.version)
   if (state.kind === 'development') {
-    await rebuildDevelopmentDatabase(db).catch(async (error: unknown) => {
-      // Another process built it again first; otherwise the rebuild failed.
-      if ((await stateOf(db, newest)).kind === 'development') throw error
-    })
+    try {
+      await rebuildDevelopmentDatabase(db)
+    } catch (error) {
+      // Another process built it again, or a newer release migrated it, first; otherwise the
+      // rebuild failed.
+      state = await stateOf(db, newest)
+      if (state.kind === 'development') throw error
+    }
   }
-  await db.migrate(migrations)
+  if (state.kind === 'newer') throw new NewerVaultDatabaseError(state.version)
+  const migrated = await db.migrate(migrations)
+  // A newer release may have migrated the file since the state was read: `migrate` then applies
+  // nothing, and this build must not use a schema it does not know.
+  if (migrated.currentVersion > newest) throw new NewerVaultDatabaseError(migrated.currentVersion)
 }
 
 function messageOf(error: unknown) {

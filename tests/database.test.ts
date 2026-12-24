@@ -539,3 +539,61 @@ describe('an open that fails once', () => {
     ])
   })
 })
+
+describe('a newer release that migrates the file while this build opens it', () => {
+  it('is refused when it migrated before a development rebuild ran', async () => {
+    const created = sqlite()
+    await developmentDatabase(created)
+    let raced = false
+    const racing = {
+      open: async (name: string) => {
+        const db = await created.open(name)
+        const handle: ExtensionSqliteDatabase = {
+          ...db,
+          transaction: async (statements) => {
+            if (!raced) {
+              raced = true
+              // A newer release opens the file first: it builds it again and migrates to 2.
+              await openVaultDatabase(created, NEXT_MIGRATIONS)
+            }
+            return db.transaction(statements)
+          },
+        }
+        return handle
+      },
+    }
+
+    await expect(openVaultDatabase(racing)).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+
+    expect(raced).toBe(true)
+    const db = await created.open(VAULT_DATABASE)
+    expect(await userVersion(db)).toBe(2)
+    expect(await db.query('SELECT id FROM notes_pinned')).toEqual([])
+  })
+
+  it('is refused when it migrated after the state was read', async () => {
+    const created = sqlite()
+    let raced = false
+    const racing = {
+      open: async (name: string) => {
+        const db = await created.open(name)
+        const handle: ExtensionSqliteDatabase = {
+          ...db,
+          migrate: async (migrations) => {
+            if (!raced) {
+              raced = true
+              await openVaultDatabase(created, NEXT_MIGRATIONS)
+            }
+            return db.migrate(migrations)
+          },
+        }
+        return handle
+      },
+    }
+
+    await expect(openVaultDatabase(racing)).rejects.toThrow(
+      'This vault index was made by a newer version of Obsidian Vault Memory; update the extension.',
+    )
+    expect(raced).toBe(true)
+  })
+})
