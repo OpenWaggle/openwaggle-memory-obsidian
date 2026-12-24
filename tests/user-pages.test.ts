@@ -257,3 +257,18 @@ describe('an unavailable vault', () => {
     expect(await stat(missing).catch(() => null)).toBeNull()
   })
 })
+
+describe('a vault chosen through a link', () => {
+  it('names the vault in Obsidian links by the chosen folder, not where the link leads', async () => {
+    const vault = await testVault()
+    vaults.push(vault)
+    await vault.write('Travel.md', 'Window seat.')
+    const linked = path.join(vault.folder, 'Linked Vault')
+    await symlink(vault.vault, linked)
+    await vault.settings({ vaultPath: linked })
+
+    const [note] = await vault.list()
+
+    expect(note?.openUrl).toBe('obsidian://open?vault=Linked%20Vault&file=Travel')
+  })
+})

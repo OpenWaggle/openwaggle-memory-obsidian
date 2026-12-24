@@ -208,7 +208,8 @@ export function createVaultProvider(options: VaultProviderOptions) {
         layout,
         index: opened.index,
         pages: await opened.index.readablePages(),
-        noteContext: { layout, vaultName: vaultNameOf(root) },
+        // Obsidian names a vault after the folder it was opened at, which may be a link to `root`.
+        noteContext: { layout, vaultName: vaultNameOf(settings.vaultPath ?? root) },
         now: now(),
       }
       try {

@@ -13,7 +13,10 @@ export function obsidianOpenUrl(vaultName: string, pagePath: string) {
   return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(file)}`
 }
 
-/** The vault's name as Obsidian shows it: its folder's name. */
+/**
+ * The vault's name as Obsidian shows it: the last name of the path it was opened at, the path the
+ * person chose, not where a link there leads.
+ */
 export function vaultNameOf(vaultRoot: string) {
   const parts = vaultRoot.split(/[\\/]/u).filter((part) => part !== '')
   return parts[parts.length - 1] ?? vaultRoot
