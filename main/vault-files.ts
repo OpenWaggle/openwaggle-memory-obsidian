@@ -224,6 +224,21 @@ export async function readPageFile(root: string, pagePath: string) {
   return text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text
 }
 
+/**
+ * A page's text to rewrite: null when it is gone, and an error when it is too large to read, so a
+ * rewrite never replaces a page it could not read.
+ */
+export async function readPageToRewrite(root: string, pagePath: string) {
+  const info = await regularFile(root, pagePath)
+  if (info === null) return null
+  if (info.size > VAULT_PAGE_MAX_BYTES) {
+    throw new Error(
+      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
+    )
+  }
+  return readPageFile(root, pagePath)
+}
+
 /** Whether `target` is `root` or below it, compared by path segment, so `..notes` is inside. */
 function isInside(root: string, target: string) {
   const relative = path.relative(root, target)
@@ -379,10 +394,15 @@ export async function rewritePageInPlace(
   return true
 }
 
-/** Writes bytes back to a page in place, as `rewritePageInPlace` does. */
+/**
+ * Writes bytes back to a page in place, as `rewritePageInPlace` does, only over a regular file:
+ * false when the page is gone, and an error when a link or a folder took its place.
+ */
 export async function putPageBytes(root: string, pagePath: string, bytes: Uint8Array) {
+  if ((await regularFile(root, pagePath)) === null) return false
   const file = await pageInside(root, pagePath)
   await writeFile(file, bytes, { flush: true })
+  return true
 }
 
 /** Removes a page in the vault; false when it was already gone. */

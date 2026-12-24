@@ -16,7 +16,7 @@ import {
   folderOf,
   nameOf,
   PageExistsError,
-  readPageFile,
+  readPageToRewrite,
   removePageFile,
   writePageFile,
 } from './vault-files.ts'
@@ -121,7 +121,7 @@ async function writeAgentPage(
     )
   }
   const { path } = existing.page
-  const current = await readPageFile(context.root, path)
+  const current = await readPageToRewrite(context.root, path)
   const content = current === null ? serializeAgentPage(note) : rewriteAgentPage(current, note)
   const renames = note.text !== existing.note.text && namedAfter(nameOf(path), existing.note.text)
   if (!renames) {
@@ -219,7 +219,7 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
       })
       return path
     }
-    const content = await readPageFile(context.root, path)
+    const content = await readPageToRewrite(context.root, path)
     const agent = held.page.agent
     if (content === null || agent === null) return null
     const edited = rewriteAgentPage(content, { ...agent.note, load })

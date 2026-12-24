@@ -93,8 +93,7 @@ async function outcomeOf(root: string, row: BackupRow) {
   else if (row.intended !== null && sameBytes(page, new Uint8Array(row.intended))) {
     outcome = 'written'
   } else if (await leftByFailedWrite(root, row, page)) {
-    await putPageBytes(root, row.path, original)
-    outcome = 'restored'
+    outcome = (await putPageBytes(root, row.path, original)) ? 'restored' : 'gone'
   } else {
     outcome = 'kept'
   }
@@ -190,10 +189,7 @@ export async function rewriteUserPage(input: {
   } catch (error) {
     // A write that failed before touching the page (a read-only page) left it as it was.
     const intact =
-      (await putPageBytes(input.root, input.path, original).then(
-        () => true,
-        () => false,
-      )) ||
+      (await putPageBytes(input.root, input.path, original).catch(() => false)) ||
       (await readPageBytes(input.root, input.path).then(
         (bytes) => bytes !== null && sameBytes(bytes, original),
         () => false,

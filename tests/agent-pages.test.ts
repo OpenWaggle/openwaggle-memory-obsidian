@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmod, mkdir, rename, symlink } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
+import { putPageBytes } from '../main/vault-files.ts'
+import type { WatchVault } from '../main/vault-watch.ts'
 import {
   NOW,
   PERSONAL,
@@ -11,6 +13,8 @@ import {
   writeNote,
 } from './support/test-vault.ts'
 
+/** A watcher that never reports a change, so the vault is walked only once. */
+const QUIET_WATCH: WatchVault = () => ({ close: () => {} })
 const READ_AND_LIST = 0o555
 const OWNER_ALL = 0o755
 const DAY_MS = 86_400_000
@@ -251,5 +255,41 @@ describe('Project notes in the vault (decision 24)', () => {
     await vault.save(writeNote({ id: 'n_r', text: 'New plan' }), { scope: app })
     expect(await vault.pages()).toContain('Memory/Projects/app/New plan.md')
     expect(await vault.list(PERSONAL)).toEqual([])
+  })
+})
+
+describe('an agent page that grew past 2 MB since the vault was read', () => {
+  it('is refused for a correction or a pin, never replaced', async () => {
+    const vault = await testVault({ watch: QUIET_WATCH })
+    vaults.push(vault)
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const file = 'OpenWaggle/Prefers tea.md'
+    const grown = `${await vault.read(file)}\n${'Long notes. '.repeat(200_000)}`
+    await vault.write(file, grown)
+
+    await expect(
+      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' })),
+    ).rejects.toThrow('larger than 2 MB')
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow('larger than 2 MB')
+    expect(await vault.read(file)).toBe(grown)
+  })
+})
+
+describe('putting bytes back on a page', () => {
+  it('never writes through a link or onto a page that is gone', async () => {
+    const vault = await testVault()
+    vaults.push(vault)
+    await writeFile(path.join(vault.folder, 'Outside.md'), 'Outside the vault')
+    await symlink(path.join(vault.folder, 'Outside.md'), vault.file('Linked.md'))
+    const root = await realpath(vault.vault)
+
+    await expect(putPageBytes(root, 'Linked.md', new TextEncoder().encode('x'))).rejects.toThrow(
+      'not a regular file',
+    )
+    expect(await putPageBytes(root, 'Gone.md', new TextEncoder().encode('x'))).toBe(false)
+    expect(await readFile(path.join(vault.folder, 'Outside.md'), 'utf8')).toBe('Outside the vault')
+    expect(await vault.exists('Gone.md')).toBe(false)
   })
 })
