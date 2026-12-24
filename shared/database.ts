@@ -119,7 +119,8 @@ export class NewerVaultDatabaseError extends Error {
 
   constructor(version: number) {
     super(
-      'This vault index was made by a newer version of Obsidian Vault Memory; update the extension.',
+      'This vault index was made by a newer version of Obsidian Vault Memory; ' +
+        'update the extension.',
     )
     this.name = 'NewerVaultDatabaseError'
     this.version = version

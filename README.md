@@ -188,6 +188,15 @@ asks you before the agent saves a note.
 - **Links:** each note links to `obsidian://open?vault=<vault>&file=<page>`. The manifest declares
   `"openUrlSchemes": ["obsidian"]`, so OpenWaggle asks you once before it opens Obsidian links.
   OpenWaggle accepts only schemes on its reviewed allow list, which includes `obsidian`.
+- **Database:** the index, the settings, each project's folder and the page backups live in one
+  SQLite database in OpenWaggle's data folder, never in the vault. A newer version of the
+  extension may update it; an older one then leaves it as it is and reports "This vault index was
+  made by a newer version of Obsidian Vault Memory; update the extension." A database a
+  development build from before 0.1.0 made (one with a schema version but without the
+  `application_id` 0.1.0 sets) is built again in one transaction. That keeps the settings, each
+  project's folder (the first of two projects that shared a folder name), the `Projects/` folders
+  used, and the page backups whose vault is known. It loses the search index, which the next
+  operation builds again from the vault, and any backup whose vault it cannot tell.
 
 ## Known limits
 
@@ -262,14 +271,6 @@ await window.api.installExtension({
   scope: { kind: 'global' },
 })
 ```
-
-A database a development build from before 0.1.0 made (one with a schema version but without the
-`application_id` 0.1.0 sets) is built again when the extension opens it,
-in one transaction. It keeps
-the settings, each project's folder (the first of two projects that shared a folder name), the
-`Projects/` folders used and the page backups that name their vault, or whose vault the old index
-recorded. It loses the search index, which the next operation builds again from the vault, and a
-backup whose vault it cannot tell.
 
 ## Layout
 
