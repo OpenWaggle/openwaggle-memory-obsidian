@@ -87,7 +87,6 @@ describe('the extension package', () => {
         'dist/settings.js',
         'openwaggle.extension.json',
         'package.json',
-        'tsconfig.json',
         ...(await sourceFiles('main')),
         ...(await sourceFiles('settings')),
         ...(await sourceFiles('shared')),

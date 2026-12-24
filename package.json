@@ -23,7 +23,6 @@
     "main",
     "settings",
     "shared",
-    "tsconfig.json",
     "openwaggle.extension.json",
     "README.md",
     "LICENSE",

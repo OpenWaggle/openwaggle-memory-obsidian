@@ -200,8 +200,8 @@ bun run check        # format, lint, typecheck, build, tests, Node smoke test
 The extension builds against [`@openwaggle/extension-sdk`](https://www.npmjs.com/package/@openwaggle/extension-sdk)
 `^0.4.0` from npm. The bundles include it, so an installed copy needs no `node_modules`, and the
 published package holds the two bundles OpenWaggle runs (`dist/main.mjs`, `dist/settings.js`), the
-TypeScript they are built from (`main/`, `settings/`, `shared/` and `tsconfig.json`) so you can read
-the code you installed, the manifest, this README, the license and the changelog. Tests and scripts
+TypeScript they are built from (`main/`, `settings/` and `shared/`) so you can read the code you
+installed, the manifest, this README, the license and the changelog. Tests and scripts
 stay in the repository. Releasing is in [docs/releasing.md](docs/releasing.md).
 
 | Script | What it does |
