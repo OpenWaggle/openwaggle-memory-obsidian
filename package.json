@@ -2,23 +2,33 @@
   "name": "@openwaggle/memory-obsidian",
   "version": "0.1.0",
   "description": "OpenWaggle Memory provider over your existing Obsidian vault.",
-  "license": "MIT",
-  "private": true,
-  "type": "module",
+  "keywords": [
+    "openwaggle-extension",
+    "obsidian",
+    "memory"
+  ],
+  "homepage": "https://github.com/OpenWaggle/openwaggle-memory-obsidian#readme",
+  "bugs": {
+    "url": "https://github.com/OpenWaggle/openwaggle-memory-obsidian/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/OpenWaggle/openwaggle-memory-obsidian.git"
+    "url": "git+https://github.com/OpenWaggle/openwaggle-memory-obsidian.git"
   },
+  "license": "MIT",
+  "type": "module",
   "files": [
+    "dist/main.mjs",
+    "dist/settings.js",
     "openwaggle.extension.json",
-    "package.json",
-    "dist",
-    "main",
-    "settings",
-    "shared",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "bun scripts/build.ts",
     "typecheck": "tsc -p .",
@@ -27,7 +37,8 @@
     "format:check": "oxfmt --check .",
     "test": "bun run build && bun test",
     "smoke": "bun run build && node --no-warnings scripts/smoke-node.mjs",
-    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && node --no-warnings scripts/smoke-node.mjs"
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && node --no-warnings scripts/smoke-node.mjs",
+    "prepublishOnly": "bun run check"
   },
   "devDependencies": {
     "@openwaggle/extension-sdk": "^0.4.0",

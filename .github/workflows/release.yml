@@ -1,0 +1,117 @@
+# Publishes @openwaggle/memory-obsidian to npm with provenance through npm trusted publishing
+# (OIDC, no token), then creates the tag's GitHub release with its CHANGELOG section.
+# docs/releasing.md has the one-time setup and the release steps.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing release tag to publish again, such as v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish to npm and create the GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      PACKAGE_NAME: '@openwaggle/memory-obsidian'
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Require a vX.Y.Z tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not a vX.Y.Z tag."; exit 1; }
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tag to be on main
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::$TAG is not on main. Tag a commit that was merged."
+            exit 1
+          }
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # No registry-url: that writes an .npmrc that reads a token, and this publish uses none.
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24.14.0
+          package-manager-cache: false
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Check
+        run: bun run check
+
+      - name: Require the tag to match package.json and the manifest
+        id: version
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          package_version=$(node -p 'require("./package.json").version')
+          manifest_version=$(node -p 'require("./openwaggle.extension.json").version')
+          test "$package_version" = "$version" || { echo "::error::package.json is $package_version, the tag is $TAG."; exit 1; }
+          test "$manifest_version" = "$version" || { echo "::error::openwaggle.extension.json is $manifest_version, the tag is $TAG."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install and verify pinned trusted-publishing npm
+        run: |
+          npm install --global npm@11.18.0
+          test "$(npm --version)" = "11.18.0"
+
+      - name: Publish to npm with provenance (trusted publishing, no token)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "$PACKAGE_NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE_NAME@$VERSION is already on npm; not publishing it again."
+          else
+            # prepublishOnly runs `bun run check` once more on the files being published.
+            npm publish --provenance --access public
+          fi
+
+      - name: Create the GitHub release from the CHANGELOG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v heading="## $VERSION" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > "$notes"
+          grep -q '[^[:space:]]' "$notes" || { echo "::error::CHANGELOG.md has no \"## $VERSION\" section."; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "The $TAG release already exists."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$TAG" --notes-file "$notes"
+          fi

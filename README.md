@@ -20,27 +20,38 @@ model (`sdk.embeddings`).
 
 ## Install
 
-The extension needs an OpenWaggle with extension Memory providers (SDK 0.4.0 or later).
+The extension needs an OpenWaggle with extension Memory providers (extension SDK 0.4.0 or later).
+Install it for all projects, as each way below does by default: Settings > Memory lists the
+providers of global extensions only.
+
+### From npm
+
+In OpenWaggle, open the **Extensions** page from the sidebar, type
+`npm:@openwaggle/memory-obsidian` into the install box and click **Install**. You can also find
+**Obsidian Vault Memory** under **Browse**, or click **Install** beside **Obsidian vault** in
+Settings > Memory.
+
+From a terminal:
+
+```bash
+openwaggle extensions install npm:@openwaggle/memory-obsidian
+```
+
+Without a version, the **Installed** tab offers each new version as an update. Add `@0.1.0` to the
+name to stay on one version.
 
 ### From a folder
+
+To run your own copy, clone this repository, then:
 
 ```bash
 bun install
 bun run build      # writes dist/main.mjs and dist/settings.js
 ```
 
-Then either:
-
-- In OpenWaggle, open **Settings > Extensions > Install > Folder…** and pick this folder.
-- Or run `openwaggle extensions install /path/to/openwaggle-memory-obsidian`.
-
-Install it for every project, as both do by default: Settings > Memory lists the providers of
-global extensions only. A folder install runs from the folder, so after an edit, build again and
-click **Refresh**.
-
-### From npm
-
-Not published yet. Once it is: **Settings > Extensions > Install > npm**, `@openwaggle/memory-obsidian`.
+On the **Extensions** page, click **Folder…** and pick the folder, or run
+`openwaggle extensions install /path/to/openwaggle-memory-obsidian`. A folder install runs from
+the folder, so after an edit, build again and click **Refresh**.
 
 ## Set it up
 
@@ -182,7 +193,9 @@ bun run check        # format, lint, typecheck, build, tests, Node smoke test
 ```
 
 The extension builds against [`@openwaggle/extension-sdk`](https://www.npmjs.com/package/@openwaggle/extension-sdk)
-`^0.4.0` from npm. The bundles include it, so an installed copy needs no `node_modules`.
+`^0.4.0` from npm. The bundles include it, so an installed copy needs no `node_modules`, and the
+published package holds only `dist/main.mjs`, `dist/settings.js`, the manifest, this README, the
+license and the changelog. Releasing is in [docs/releasing.md](docs/releasing.md).
 
 | Script | What it does |
 | --- | --- |
@@ -220,6 +233,7 @@ await window.api.installExtension({
 | `shared/` | Page format, names, layout rules, settings and the database schema, used by both |
 | `tests/` | `bun test` suites and their support |
 | `docs/decisions/` | Design decisions, starting with the page layout |
+| `docs/releasing.md` | How a version is published to npm, and the one-time setup |
 | `scripts/` | Build and the Node smoke test |
 
 ## License

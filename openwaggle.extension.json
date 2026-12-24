@@ -9,34 +9,7 @@
   "sdk": {
     "openwaggle": ">=0.1.0 <0.2.0"
   },
-  "sourceFiles": [
-    "package.json",
-    "main/activate.ts",
-    "main/page-backup.ts",
-    "main/projects.ts",
-    "main/vault-files.ts",
-    "main/vault-index.ts",
-    "main/vault-meaning.ts",
-    "main/vault-notes.ts",
-    "main/vault-provider.ts",
-    "main/vault-refresh.ts",
-    "main/vault-search.ts",
-    "main/vault-store.ts",
-    "main/vault-watch.ts",
-    "settings/vault-settings.ts",
-    "shared/agent-page.ts",
-    "shared/database.ts",
-    "shared/frontmatter-edit.ts",
-    "shared/layout.ts",
-    "shared/open-url.ts",
-    "shared/page-details.ts",
-    "shared/page-file.ts",
-    "shared/page-names.ts",
-    "shared/page-pin.ts",
-    "shared/passages.ts",
-    "shared/settings.ts",
-    "shared/yaml-header.ts"
-  ],
+  "sourceFiles": ["package.json"],
   "builtArtifacts": ["package.json", "dist/main.mjs", "dist/settings.js"],
   "install": {
     "source": "prebuilt"
