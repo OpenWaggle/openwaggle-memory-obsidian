@@ -5,7 +5,7 @@
     "": {
       "name": "@openwaggle/memory-obsidian",
       "devDependencies": {
-        "@openwaggle/extension-sdk": "file:./.sdk/extension-sdk",
+        "@openwaggle/extension-sdk": "^0.4.0",
         "@types/bun": "^1.5.0",
         "oxfmt": "^0.84.0",
         "oxlint": "^1.99.0",
@@ -15,7 +15,7 @@
     },
   },
   "packages": {
-    "@openwaggle/extension-sdk": ["@openwaggle/extension-sdk@file:.sdk/extension-sdk", { "dependencies": { "effect": "4.2.1" } }],
+    "@openwaggle/extension-sdk": ["@openwaggle/extension-sdk@0.4.0", "", { "dependencies": { "effect": "4.2.1" } }, "sha512-XzgSQldg7h/dc5e38RUuU7eIHCmIzdEYpiSRuYBkA5gPq/HXgIek46Bqe29gQTChxhPzrvbnqV4yfK4qNhO44Q=="],
 
     "@oxfmt/binding-android-arm-eabi": ["@oxfmt/binding-android-arm-eabi@0.84.0", "", { "os": "android", "cpu": "arm" }, "sha512-K/pL2n2yRznFsEQ0eJ8esoJZ4bmH9HMOvR5ReLRg2kOGmXal3Al3X2QlZKnUyQ0XFoI8wTqen9zLD7JOZe/NKA=="],
 

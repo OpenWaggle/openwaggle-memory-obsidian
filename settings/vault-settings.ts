@@ -4,10 +4,9 @@
  * what the provider reads. It writes the settings to the extension's database, where the provider
  * reads them at every operation, and then tells OpenWaggle through `sdk.memory.notifyChanged`.
  *
- * The vault's path is typed or pasted. When the Host has the folder picker SDK 0.4.0 adds
- * (`sdk.openWaggle.actions.chooseFolder`), a Choose… button fills the field from it.
- * TODO(sdk-0.4.0): call `chooseFolder` directly once the extension requires `^0.4.0`, and keep the
- * text field only as the fallback for a picker that answers null (automation).
+ * Choose… opens the Host's folder dialog (`sdk.openWaggle.actions.chooseFolder`) and fills the
+ * vault's path from it. The path can also be typed or pasted, which is what is left when the dialog
+ * answers null: on cancel, while another folder dialog is open, and under automation.
  */
 import {
   createOpenWaggleExtensionUiStylesheet,
@@ -27,24 +26,6 @@ import {
 } from '../shared/settings.ts'
 
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u
-
-type ChooseFolder = (input: {
-  readonly title?: string
-  readonly defaultPath?: string
-}) => Promise<{ readonly path: string } | null>
-
-/** The Host's folder picker (SDK 0.4.0), looked up at run time so an older Host still works. */
-function folderPicker(actions: object) {
-  const choose: unknown = Reflect.get(actions, 'chooseFolder')
-  if (typeof choose !== 'function') return null
-  const picker: ChooseFolder = async (input) => {
-    const chosen: unknown = await Reflect.apply(choose, actions, [input])
-    const chosenPath: unknown =
-      typeof chosen === 'object' && chosen !== null ? Reflect.get(chosen, 'path') : undefined
-    return typeof chosenPath === 'string' && chosenPath !== '' ? { path: chosenPath } : null
-  }
-  return picker
-}
 
 function element<TTag extends keyof HTMLElementTagNameMap>(
   tagName: TTag,
@@ -116,32 +97,31 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
   status.setAttribute('role', 'status')
   const counts = element('p', ui.muted)
 
-  const picker = folderPicker(context.sdk.openWaggle.actions)
   const vaultField = field(
     'Vault folder',
     vaultPath,
     "The full path of your vault's folder. Obsidian need not be running.",
   )
-  if (picker !== null) {
-    const choose = element('button', ui.button, 'Choose…')
-    choose.type = 'button'
-    choose.setAttribute(uiAttributes.variant, 'secondary')
-    choose.addEventListener('click', () => {
-      const current = vaultPath.value.trim()
-      picker({
+  const choose = element('button', ui.button, 'Choose…')
+  choose.type = 'button'
+  choose.setAttribute(uiAttributes.variant, 'secondary')
+  choose.addEventListener('click', () => {
+    const current = vaultPath.value.trim()
+    context.sdk.openWaggle.actions
+      .chooseFolder({
         title: 'Choose your Obsidian vault',
         ...(current === '' ? {} : { defaultPath: current }),
       })
-        .then((chosen) => {
-          if (chosen !== null) vaultPath.value = chosen.path
-          return chosen
-        })
-        .catch((error: unknown) => {
-          status.textContent = problemText(error)
-        })
-    })
-    vaultField.append(choose)
-  }
+      .then((chosen) => {
+        // Null on cancel and under automation: the typed path stays.
+        if (chosen !== null) vaultPath.value = chosen.path
+        return chosen
+      })
+      .catch((error: unknown) => {
+        status.textContent = problemText(error)
+      })
+  })
+  vaultField.append(choose)
 
   panel.append(
     privacy,

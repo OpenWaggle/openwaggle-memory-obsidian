@@ -1,6 +1,4 @@
 node_modules/
 dist/
-.sdk/
 *.tgz
 .DS_Store
-.openwaggle-src/

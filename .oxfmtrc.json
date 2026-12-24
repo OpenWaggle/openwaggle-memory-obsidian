@@ -10,5 +10,5 @@
   "arrowParens": "always",
   "bracketSpacing": true,
   "sortPackageJson": false,
-  "ignorePatterns": ["**/*.md", "**/*.json", "**/*.yml", "dist/**", ".sdk/**", ".openwaggle-src/**", "node_modules/**"]
+  "ignorePatterns": ["**/*.md", "**/*.json", "**/*.yml", "dist/**", "node_modules/**"]
 }

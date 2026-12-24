@@ -26,8 +26,6 @@ The extension needs an OpenWaggle with extension Memory providers (SDK 0.4.0 or 
 
 ```bash
 bun install
-bun run sdk        # until SDK 0.4.0 is on npm, see "Building" below
-bun install
 bun run build      # writes dist/main.mjs and dist/settings.js
 ```
 
@@ -47,9 +45,8 @@ Not published yet. Once it is: **Settings > Extensions > Install > npm**, `@open
 ## Set it up
 
 1. Open **Settings > Memory** and turn on **Obsidian vault**. Its settings show below it.
-2. Under **Vault folder**, enter the full path of your vault's folder, such as
-   `/Users/you/Documents/My Vault`. On an OpenWaggle that has the SDK's folder picker, **Choose…**
-   fills it in.
+2. Under **Vault folder**, click **Choose…** and pick your vault's folder, or enter its full path,
+   such as `/Users/you/Documents/My Vault`.
 3. Optionally, change the folder the agent writes in (`OpenWaggle` by default), and list the
    folders Memory leaves out, one per line.
 4. Click **Save**. To have the agent save new notes in the vault, choose **Obsidian vault** as
@@ -180,16 +177,12 @@ asks you before the agent saves a note.
 ## Building
 
 ```bash
-bun run sdk          # build @openwaggle/extension-sdk from an OpenWaggle checkout into .sdk/
 bun install
 bun run check        # format, lint, typecheck, build, tests, Node smoke test
 ```
 
-> **TODO (SDK 0.4.0):** the SDK contract this extension uses is not on npm yet, so
-> `package.json` depends on `file:./.sdk/extension-sdk`, which `bun run sdk` builds from an
-> OpenWaggle checkout (`$OPENWAGGLE_REPO`, or `../OpenWaggle`). The checkout itself is left
-> unchanged. Once 0.4.0 is published, depend on `"@openwaggle/extension-sdk": "^0.4.0"` and delete
-> `scripts/build-local-sdk.ts` and the CI checkout.
+The extension builds against [`@openwaggle/extension-sdk`](https://www.npmjs.com/package/@openwaggle/extension-sdk)
+`^0.4.0` from npm. The bundles include it, so an installed copy needs no `node_modules`.
 
 | Script | What it does |
 | --- | --- |
@@ -227,7 +220,7 @@ await window.api.installExtension({
 | `shared/` | Page format, names, layout rules, settings and the database schema, used by both |
 | `tests/` | `bun test` suites and their support |
 | `docs/decisions/` | Design decisions, starting with the page layout |
-| `scripts/` | Build, local SDK build and the Node smoke test |
+| `scripts/` | Build and the Node smoke test |
 
 ## License
 

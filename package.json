@@ -20,7 +20,6 @@
     "LICENSE"
   ],
   "scripts": {
-    "sdk": "bun scripts/build-local-sdk.ts",
     "build": "bun scripts/build.ts",
     "typecheck": "tsc -p .",
     "lint": "oxlint",
@@ -31,7 +30,7 @@
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && node --no-warnings scripts/smoke-node.mjs"
   },
   "devDependencies": {
-    "@openwaggle/extension-sdk": "file:./.sdk/extension-sdk",
+    "@openwaggle/extension-sdk": "^0.4.0",
     "@types/bun": "^1.5.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
