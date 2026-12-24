@@ -6,9 +6,6 @@
  * - `settings`: the vault folder, the agent's folder and the folders left out (`settings.ts`).
  * - `meta`: which vault the index below was built from, and the `INDEX_VERSION` that built it
  *   (`main/vault-index.ts`; a different one empties the index).
- *
- * A database a release made carries `VAULT_APPLICATION_ID` as SQLite's `application_id`, in the
- * file's header, so no table change can remove it.
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
  *   rebuilt from it when the vault changes, independent of the schema version.
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
@@ -16,6 +13,9 @@
  *   the agent's folder changes.
  * - `page_backup`: a page the user wrote, kept while a pin rewrites it in place, by vault root and
  *   path, with the bytes the pin meant to write (`main/page-backup.ts`).
+ *
+ * A database a release made carries `VAULT_APPLICATION_ID` as SQLite's `application_id`, in the
+ * file's header, so no table change can remove it.
  */
 import type { ExtensionSqliteDatabase, ExtensionSqliteMigration } from '@openwaggle/extension-sdk'
 import { foldPath } from './layout.ts'
