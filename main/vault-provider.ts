@@ -129,6 +129,23 @@ async function noteAfterWrite(context: VaultContext, scope: MemoryProviderScope,
   return held.note
 }
 
+/** What the store needs to write in one set of notes. */
+function storeContext(context: VaultContext, scope: MemoryProviderScope) {
+  const agentFolder =
+    scope.kind === 'project'
+      ? context.layout.projectFolderOf(scope.projectPath)
+      : context.layout.agentFolder
+  if (agentFolder === null) throw new Error('The project has no folder in the vault.')
+  const store: StoreContext = {
+    root: context.root,
+    db: context.db,
+    agentFolder,
+    notes: notesOf(context, scope),
+    now: context.now,
+  }
+  return store
+}
+
 export function createVaultProvider(options: VaultProviderOptions) {
   const now = options.now ?? Date.now
   const logger = options.logger ?? SILENT_LOGGER
@@ -174,6 +191,13 @@ export function createVaultProvider(options: VaultProviderOptions) {
       const settings = await readSettings(opened.db)
       const root = await openVaultRoot(settings.vaultPath)
       await opened.index.useRoot(root)
+      // Before anything reads the vault, so a page a crash left cut short is never shown or
+      // edited into a state its backup can no longer be put back over.
+      const restored: string[] = []
+      for (const settled of await settlePageBackups(opened.db, root, now())) {
+        logger.warn('Settled a vault page backup a write left', settled)
+        if (settled.outcome === 'restored') restored.push(settled.path)
+      }
       let projects = await projectFolders(opened.db)
       for (const scope of scopes) {
         if (scope.kind === 'project' && !projects.has(scope.projectPath)) {
@@ -199,6 +223,9 @@ export function createVaultProvider(options: VaultProviderOptions) {
         }
         watcher.walked(started)
         walkedWith = walkKey
+      }
+      if (restored.length > 0) {
+        await reindexPages({ index: opened.index, root, paths: restored, logger })
       }
       signal?.throwIfAborted()
       const context: VaultContext = {
@@ -235,25 +262,6 @@ export function createVaultProvider(options: VaultProviderOptions) {
     )
     watcher.ownWrites(writes, now())
     await reindexPages({ index: context.index, root: context.root, paths, logger })
-  }
-
-  async function storeContext(context: VaultContext, scope: MemoryProviderScope) {
-    const agentFolder =
-      scope.kind === 'project'
-        ? context.layout.projectFolderOf(scope.projectPath)
-        : context.layout.agentFolder
-    if (agentFolder === null) throw new Error('The project has no folder in the vault.')
-    for (const settled of await settlePageBackups(context.db, context.root, context.now)) {
-      logger.warn('Settled a vault page backup a write left', settled)
-    }
-    const store: StoreContext = {
-      root: context.root,
-      db: context.db,
-      agentFolder,
-      notes: notesOf(context, scope),
-      now: context.now,
-    }
-    return store
   }
 
   async function search(
@@ -331,7 +339,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
         movedFrom === undefined ? [request.scope] : [request.scope, movedFrom],
         request.signal,
         async (context) => {
-          const store = await storeContext(context, request.scope)
+          const store = storeContext(context, request.scope)
           const moved =
             movedFrom === undefined
               ? undefined
@@ -349,10 +357,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
     },
     delete: (request) =>
       inVault([request.scope], request.signal, async (context) => {
-        const outcome = await deleteAgentNotes(
-          await storeContext(context, request.scope),
-          request.ids,
-        )
+        const outcome = await deleteAgentNotes(storeContext(context, request.scope), request.ids)
         await wrote(context, outcome.touched)
         return { deleted: outcome.deleted }
       }),
@@ -385,7 +390,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
     setLoad: (request) =>
       inVault([request.scope], request.signal, async (context) => {
         const touched = await setNoteLoad(
-          await storeContext(context, request.scope),
+          storeContext(context, request.scope),
           request.id,
           request.load,
         )

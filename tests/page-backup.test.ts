@@ -85,6 +85,19 @@ describe('a backup left by a pin that could not finish (decision 24)', () => {
     expect(await vault.read('Travel.md')).toBe(ORIGINAL)
   })
 
+  it('is put back before a list or a search shows the page', async () => {
+    const vault = await vaultWith()
+    const modified = await pageAt(vault, 'Travel.md', '---\nopenwaggle: al')
+    await leaveBackup(vault, 'Travel.md', { writtenAt: modified - 10 })
+
+    const [note] = await vault.list()
+
+    expect(note).toMatchObject({ id: 'Travel.md', details: 'Window seat.' })
+    expect(await vault.read('Travel.md')).toBe(ORIGINAL)
+    expect((await vault.search('window')).map((result) => result.note.id)).toEqual(['Travel.md'])
+    expect(await backups(vault)).toEqual([])
+  })
+
   it('is put back over what a failed put-back of itself left', async () => {
     const vault = await vaultWith()
     const modified = await pageAt(vault, 'Travel.md', 'Window ')
