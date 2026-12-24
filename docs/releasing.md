@@ -132,14 +132,17 @@ JSON
    git push origin v0.1.0
    ```
 
-The workflow then:
+The workflow then runs three jobs, so the job that installs and runs the project's dependencies
+can neither publish nor write to the repository:
 
-- refuses a tag that isn't `vX.Y.Z` or isn't on `main`;
-- installs with `--frozen-lockfile` and runs `bun run check`;
-- refuses a tag that differs from the version in `package.json` or the manifest;
-- installs npm 11.18.0 and runs `npm publish` with provenance (`prepublishOnly` runs the checks
-  once more);
-- creates the tag's GitHub release, with that version's `CHANGELOG.md` section as its notes.
+1. **Check and pack** (read access only): refuses a tag that isn't `vX.Y.Z` or isn't on `main`,
+   or that differs from the version in `package.json` or the manifest. It installs with
+   `--frozen-lockfile`, runs `bun run check`, packs the tarball, records its sha256, and takes the
+   version's `CHANGELOG.md` section as the release notes.
+2. **Publish** (the `npm` environment, `id-token: write`): installs nothing of the project. It
+   installs npm 11.18.0, checks the tarball against the recorded sha256, and runs
+   `npm publish <tarball> --provenance --access public --ignore-scripts`.
+3. **Create the GitHub release** (`contents: write`): with the notes from step 1.
 
 If a run fails after it published, run it again: **Actions > Release > Run workflow**, with the tag,
 such as `v0.1.0`. It skips a version npm already has and a release that already exists.
