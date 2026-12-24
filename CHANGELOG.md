@@ -30,7 +30,8 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
 ### What it never reads
 
 - `.obsidian/`, `.trash/` and other hidden folders.
-- Folders you leave out in the settings, and pages marked `openwaggle: never`.
+- Folders you leave out in the settings, and pages marked `openwaggle: never`. If a left-out
+  folder holds the agent's folder, only the agent's folder inside it is read.
 - Files that aren't `.md`, files over 2 MB, and anything outside the vault, even through a link.
 
 The search index lives in OpenWaggle's data folder, never in your vault, and it is built on your

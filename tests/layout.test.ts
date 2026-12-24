@@ -51,14 +51,23 @@ describe('what the vault walk leaves out (decision 24)', () => {
     expect(isPageLeftOut(layout, 'Work/Plan.md')).toBe(false)
   })
 
-  it("ignores a left-out folder that holds the agent's folder or lies in it", () => {
+  it("ignores a left-out folder inside the agent's folder, and keeps one that holds it", () => {
     const overlapping = vaultLayout({
       ...DEFAULT_SETTINGS,
       agentFolder: 'AI/OpenWaggle',
-      excludedFolders: ['AI', 'AI/OpenWaggle/Old', 'Diary'],
+      excludedFolders: ['AI', 'AI/OpenWaggle/Old', 'AI/OpenWaggle', 'Diary'],
     })
 
-    expect(overlapping.excludedFolders).toEqual(['Diary'])
+    expect(overlapping.excludedFolders).toEqual(['AI', 'Diary'])
+    // The walk crosses AI on the way to the agent's folder, reading none of AI's own pages.
+    expect(isFolderLeftOut(overlapping, 'AI')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/OpenWaggle')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/OpenWaggle/Old')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/Journal')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/Secret diary.md')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/Journal/Day.md')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/OpenWaggle/Prefers tea.md')).toBe(false)
+    expect(isPageLeftOut(overlapping, 'AI/OpenWaggle/Old/Plan.md')).toBe(false)
   })
 })
 

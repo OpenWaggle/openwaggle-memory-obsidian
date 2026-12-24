@@ -135,7 +135,7 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
     field(
       'Folders left out',
       excluded,
-      'One folder of the vault per line. Memory never reads them.',
+      "One folder of the vault per line. Memory never reads them. If one holds the agent's folder, only the agent's folder inside it is read.",
     ),
     save,
     status,

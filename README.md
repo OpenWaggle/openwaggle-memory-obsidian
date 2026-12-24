@@ -144,7 +144,8 @@ their folder out or mark the page `openwaggle: never`.
 **Never read**:
 
 - `.obsidian/`, `.trash/` and every other hidden folder (a name starting with `.`)
-- folders you leave out in the settings
+- folders you leave out in the settings. If one of them holds the agent's folder, only the agent's
+  folder inside it is read, never the left-out folder's other pages
 - pages marked `openwaggle: never`
 - files that aren't `.md`, files over 2 MB, and anything reached through a symbolic link, so
   nothing outside the vault is read

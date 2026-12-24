@@ -25,7 +25,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
-import { isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
+import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
 import { isPageFile } from '../shared/page-names.ts'
 
 /** File system calls tests replace, to act as a file system without hard links. */
@@ -176,10 +176,11 @@ export async function walkVault(root: string, layout: VaultLayout, signal?: Abor
       if (folder !== '' && (isNotFound(error) || codeOf(error) === 'EACCES')) continue
       throw error
     }
+    const pagesLeftOut = arePagesLeftOut(layout, folder)
     for (const entry of entries) {
       const entryPath = joined(folder, entry.name)
       if (entry.isDirectory() && !isFolderLeftOut(layout, entryPath)) folders.push(entryPath)
-      if (entry.isFile() && isPageFile(entry.name)) pages.push(entryPath)
+      if (entry.isFile() && !pagesLeftOut && isPageFile(entry.name)) pages.push(entryPath)
     }
   }
   const stats = await mapWithConcurrency(pages, STAT_CONCURRENCY, (pagePath) =>

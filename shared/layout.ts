@@ -27,7 +27,10 @@ export interface VaultLayout {
   readonly projectFolderOf: (projectPath: string) => string | null
   /** Every folder a project's notes may lie in: its folder under each of `projectRoots`. */
   readonly projectFoldersOf: (projectPath: string) => readonly string[]
-  /** Folders the user left out, which the walk never enters. */
+  /**
+   * Folders the user left out. The walk never enters them, except a left-out folder that holds
+   * the agent's folder, which it crosses on the way there, reading no page of its own.
+   */
   readonly excludedFolders: readonly string[]
 }
 
@@ -46,10 +49,6 @@ export function isWithin(path: string, folder: string) {
   return inner === outer || inner.startsWith(`${outer}/`)
 }
 
-function overlaps(left: string, right: string) {
-  return isWithin(left, right) || isWithin(right, left)
-}
-
 /** The `Projects/` folder of an agent folder. */
 export function projectsRootOf(agentFolder: string) {
   return `${agentFolder}/${PROJECTS_FOLDER}`
@@ -58,8 +57,9 @@ export function projectsRootOf(agentFolder: string) {
 /**
  * The layout the settings, the known project folders (`projectFolders`, project path to the name
  * of its folder under `Projects/`) and the `Projects/` folders used before (`pastProjectRoots`)
- * describe. A left-out folder that holds the agent's folder, or lies in it, is ignored: the agent
- * always reads the pages it writes.
+ * describe. A left-out folder inside the agent's folder, or the agent's folder itself, is ignored:
+ * the agent always reads the pages it writes. One that holds the agent's folder stays left out
+ * apart from the path down to it.
  */
 export function vaultLayout(
   settings: VaultSettings,
@@ -84,7 +84,7 @@ export function vaultLayout(
       const name = projectFolders.get(projectPath)
       return name === undefined ? [] : projectRoots.map((root) => `${root}/${name}`)
     },
-    excludedFolders: settings.excludedFolders.filter((folder) => !overlaps(folder, agentFolder)),
+    excludedFolders: settings.excludedFolders.filter((folder) => !isWithin(folder, agentFolder)),
   }
   return layout
 }
@@ -94,19 +94,38 @@ export function isHiddenName(name: string) {
   return name.startsWith('.')
 }
 
-/** Whether the walk leaves this folder out: hidden ones, Obsidian's own, and the user's choices. */
-export function isFolderLeftOut(layout: VaultLayout, folder: string) {
-  const name = folder.slice(folder.lastIndexOf('/') + 1)
-  if (isHiddenName(name)) return true
+function inLeftOutFolder(layout: VaultLayout, folder: string) {
   return layout.excludedFolders.some((excluded) => isWithin(folder, excluded))
 }
 
-/** Whether a page at `path` lies in a folder the walk leaves out. */
+/**
+ * Whether the walk leaves this folder out: hidden ones, Obsidian's own, and the user's choices. A
+ * left-out folder on the way to the agent's folder is entered, so the agent reads its own pages.
+ */
+export function isFolderLeftOut(layout: VaultLayout, folder: string) {
+  const name = folder.slice(folder.lastIndexOf('/') + 1)
+  if (isHiddenName(name)) return true
+  if (isWithin(layout.agentFolder, folder) || isWithin(folder, layout.agentFolder)) return false
+  return inLeftOutFolder(layout, folder)
+}
+
+/**
+ * Whether the pages right in `folder` are left out: those of a left-out folder, even one the walk
+ * crosses on the way to the agent's folder. The agent's folder and every folder in it are read.
+ */
+export function arePagesLeftOut(layout: VaultLayout, folder: string) {
+  if (isWithin(folder, layout.agentFolder)) return false
+  return inLeftOutFolder(layout, folder)
+}
+
+/** Whether a page at `path` lies in a folder the walk leaves out, or among its pages. */
 export function isPageLeftOut(layout: VaultLayout, path: string) {
   const parts = path.split('/')
-  return parts
-    .slice(0, -1)
-    .some((_part, index) => isFolderLeftOut(layout, parts.slice(0, index + 1).join('/')))
+  const folders = parts.slice(0, -1).map((_part, index) => parts.slice(0, index + 1).join('/'))
+  return (
+    folders.some((folder) => isFolderLeftOut(layout, folder)) ||
+    arePagesLeftOut(layout, folders.at(-1) ?? '')
+  )
 }
 
 /**

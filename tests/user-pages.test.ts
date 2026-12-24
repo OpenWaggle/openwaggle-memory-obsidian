@@ -74,6 +74,19 @@ describe('the provider reads every page of the vault (decision 24)', () => {
     expect(await vault.search('Keep')).toEqual([])
   })
 
+  it("keeps a left-out folder that holds the agent's folder out, reading only the agent's pages", async () => {
+    const vault = await vaultWith({
+      settings: { agentFolder: 'AI/OpenWaggle', excludedFolders: ['AI'] },
+    })
+    await vault.write('AI/Secret diary.md', 'Only for me')
+    await vault.write('AI/Journal/Day.md', 'Also only for me')
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    expect((await vault.list()).map((note) => note.id)).toEqual(['n_1'])
+    expect(await vault.search('only')).toEqual([])
+    expect(await vault.pages()).toContain('AI/OpenWaggle/Prefers tea.md')
+  })
+
   it('leaves out a folder named in composed form when the disk holds it decomposed', async () => {
     const vault = await vaultWith({ settings: { excludedFolders: ['R\u00e9unions'] } })
     await vault.write('Re\u0301unions/Private.md', 'Board minutes')
