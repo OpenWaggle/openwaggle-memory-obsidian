@@ -207,6 +207,19 @@ describe("pinning the user's page (decision 24)", () => {
     ).rejects.toThrow('Travel.md cannot be pinned. Its header is a list, not properties.')
     expect(await vault.read('Travel.md')).toBe(original)
   })
+
+  it.each([
+    ['Latin-1', Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a])],
+    ['UTF-16', Uint8Array.from([0xff, 0xfe, 0x63, 0x00, 0xe9, 0x00, 0x0a, 0x00])],
+  ])('refuses to pin a %s page, leaving its bytes as they were', async (_encoding, bytes) => {
+    const vault = await vaultWith()
+    await vault.write('Café.md', bytes)
+
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'Café.md', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow('Café.md cannot be pinned. Its text is not UTF-8')
+    expect(new Uint8Array(await readFile(vault.file('Café.md')))).toEqual(bytes)
+  })
 })
 
 describe('an unavailable vault', () => {

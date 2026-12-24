@@ -15,6 +15,7 @@
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { lstat } from 'node:fs/promises'
+import { PagePinError } from '../shared/page-file.ts'
 import {
   absolutePath,
   BYTE_ORDER_MARK,
@@ -139,6 +140,21 @@ function forget(input: {
 }
 
 /**
+ * The page's text; `PagePinError` when its bytes are not UTF-8 (Latin-1, UTF-16), which a rewrite
+ * as UTF-8 would corrupt.
+ */
+function utf8Text(bytes: Uint8Array) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch (error) {
+    throw new PagePinError(
+      'Its text is not UTF-8, and writing the pin would change its other characters.',
+      { cause: error },
+    )
+  }
+}
+
+/**
  * Rewrites a page the user wrote in place with `edit` applied to its text (without a leading byte
  * order mark, which is kept). The page's bytes are backed up first and put back when the write
  * fails. False when the page is gone; unchanged when `edit` returns the same text.
@@ -152,7 +168,7 @@ export async function rewriteUserPage(input: {
 }) {
   const original = await readPageBytes(input.root, input.path)
   if (original === null) return false
-  const decoded = new TextDecoder().decode(original)
+  const decoded = utf8Text(original)
   const text = decoded.startsWith(BYTE_ORDER_MARK) ? decoded.slice(BYTE_ORDER_MARK.length) : decoded
   const edited = input.edit(text)
   if (edited === text) return true

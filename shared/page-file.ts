@@ -37,8 +37,8 @@ const NEVER_LINE_PATTERN =
 
 /** Why a page cannot be pinned or unpinned, said without quoting the page. */
 export class PagePinError extends Error {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'PagePinError'
   }
 }
