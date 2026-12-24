@@ -7,7 +7,12 @@ import {
   vaultLayout,
 } from '../shared/layout.ts'
 import { obsidianOpenUrl, vaultNameOf } from '../shared/open-url.ts'
-import { DEFAULT_SETTINGS, settingsOf, vaultFolder } from '../shared/settings.ts'
+import {
+  DEFAULT_SETTINGS,
+  movedAgentFolderText,
+  settingsOf,
+  vaultFolder,
+} from '../shared/settings.ts'
 
 const PROJECTS = new Map([['/code/app', 'app']])
 const ALPHA = { kind: 'project', projectPath: '/code/app' } as const
@@ -57,6 +62,27 @@ describe('which set of notes holds a page (decision 24)', () => {
     expect(scopeHolds(layout, ALPHA, 'OpenWaggle/Projects/other/Build.md')).toBe(false)
     expect(scopeHolds(layout, { kind: 'project', projectPath: '/unknown' }, 'Travel.md')).toBe(
       false,
+    )
+  })
+
+  it('keeps every Projects folder used before out of Personal notes, and with its projects', () => {
+    const moved = vaultLayout({ ...DEFAULT_SETTINGS, agentFolder: 'Memory' }, PROJECTS, [
+      'OpenWaggle/Projects',
+    ])
+
+    expect(scopeHolds(moved, PERSONAL, 'OpenWaggle/Projects/app/Build.md')).toBe(false)
+    expect(scopeHolds(moved, PERSONAL, 'Memory/Projects/app/Build.md')).toBe(false)
+    expect(scopeHolds(moved, PERSONAL, 'OpenWaggle/Prefers tea.md')).toBe(true)
+    expect(scopeHolds(moved, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(true)
+    expect(scopeHolds(moved, ALPHA, 'Memory/Projects/app/Build.md')).toBe(true)
+    expect(agentHolds(moved, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(false)
+    expect(moved.projectFolderOf('/code/app')).toBe('Memory/Projects/app')
+  })
+
+  it("warns that pages stay in the agent's old folder when it moves", () => {
+    expect(movedAgentFolderText('OpenWaggle', 'openwaggle')).toBe('')
+    expect(movedAgentFolderText('OpenWaggle', 'Memory')).toContain(
+      'Project notes in OpenWaggle/Projects stay with their projects',
     )
   })
 

@@ -58,8 +58,10 @@ export function pathCondition(folders: ScopeFolders, column: string) {
   const conditions: string[] = []
   const params: string[] = []
   if (folders.within !== null) {
-    conditions.push(inFolder)
-    params.push(folders.within.toLowerCase(), likePrefix(folders.within))
+    conditions.push(
+      folders.within.length === 0 ? '0' : `(${folders.within.map(() => inFolder).join(' OR ')})`,
+    )
+    for (const folder of folders.within) params.push(folder.toLowerCase(), likePrefix(folder))
   }
   for (const folder of folders.outside) {
     conditions.push(`NOT ${inFolder}`)
@@ -75,7 +77,7 @@ export function inFolders(folders: ScopeFolders, pagePath: string) {
     const lower = folder.toLowerCase()
     return key === lower || key.startsWith(`${lower}/`)
   }
-  if (folders.within !== null && !within(folders.within)) return false
+  if (folders.within !== null && !folders.within.some(within)) return false
   return !folders.outside.some(within)
 }
 

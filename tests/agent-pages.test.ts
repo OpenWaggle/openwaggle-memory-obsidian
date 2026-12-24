@@ -233,4 +233,23 @@ describe('Project notes in the vault (decision 24)', () => {
     expect(await vault.pages()).toEqual(['OpenWaggle/Use bun run check.md'])
     expect(await vault.list(app)).toEqual([])
   })
+  it("keeps a project's notes out of Personal notes and other projects after the agent's folder moves", async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_p', text: 'Project secret' }), { scope: app })
+    await vault.save(writeNote({ id: 'n_q', text: 'Other project plan' }), { scope: otherApp })
+    await vault.settings({ agentFolder: 'Memory' })
+
+    expect(await vault.list(PERSONAL)).toEqual([])
+    expect(await vault.search('secret')).toEqual([])
+    expect((await vault.list(app)).map((note) => note.text)).toEqual(['Project secret'])
+    expect((await vault.list(otherApp)).map((note) => note.text)).toEqual(['Other project plan'])
+    expect((await vault.search('secret', otherApp)).map((result) => result.note.text)).toEqual([])
+    expect((await vault.search('secret', app)).map((result) => result.note.text)).toEqual([
+      'Project secret',
+    ])
+
+    await vault.save(writeNote({ id: 'n_r', text: 'New plan' }), { scope: app })
+    expect(await vault.pages()).toContain('Memory/Projects/app/New plan.md')
+    expect(await vault.list(PERSONAL)).toEqual([])
+  })
 })

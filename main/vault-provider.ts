@@ -8,7 +8,8 @@
  *   of a Session; Pin and Unpin set or clear the mark (`setLoad`).
  * - The agent writes, corrects and removes only its own pages, in `OpenWaggle/` (or the folder
  *   the user chose); the user's pages come back as read-only notes.
- * - A project's notes live in `<agent folder>/Projects/<project name>/`.
+ * - A project's notes live in `<agent folder>/Projects/<project name>/`; a `Projects/` folder used
+ *   before the agent's folder moved stays the projects' (`projects.ts`).
  * - Search is word search (FTS5) and, when OpenWaggle's embedding model is ready, meaning search,
  *   over an index in OpenWaggle's data folder; each result is a page with the passage that matched.
  */
@@ -20,12 +21,12 @@ import {
   type MemoryProviderSearchResult,
   type MemoryProviderStatus,
 } from '@openwaggle/extension-sdk'
-import { scopeFolders, vaultLayout, type VaultLayout } from '../shared/layout.ts'
+import { projectsRootOf, scopeFolders, vaultLayout, type VaultLayout } from '../shared/layout.ts'
 import { vaultNameOf } from '../shared/open-url.ts'
 import { readSettings, type VaultSettings } from '../shared/settings.ts'
 import { VAULT_PROVIDER_ID, VAULT_SETTINGS_SECTION_ID } from '../shared/database.ts'
 import { settlePageBackups } from './page-backup.ts'
-import { ensureProjectFolder, projectFolders } from './projects.ts'
+import { ensureProjectFolder, projectFolders, projectRoots, recordProjectRoot } from './projects.ts'
 import { openVaultRoot, VaultUnavailableError } from './vault-files.ts'
 import { type IndexedPage, VaultIndex } from './vault-index.ts'
 import { createVaultMeaning } from './vault-meaning.ts'
@@ -174,7 +175,11 @@ export function createVaultProvider(options: VaultProviderOptions) {
           projects = await ensureProjectFolder(opened.db, scope.projectPath)
         }
       }
-      const layout = vaultLayout(settings, projects)
+      const roots =
+        projects.size === 0
+          ? await projectRoots(opened.db)
+          : await recordProjectRoot(opened.db, projectsRootOf(settings.agentFolder))
+      const layout = vaultLayout(settings, projects, roots)
       watcher.ensure(root, layout)
       const walkKey = JSON.stringify([root, settings])
       const started = now()

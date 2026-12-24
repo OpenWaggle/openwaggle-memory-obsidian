@@ -89,3 +89,9 @@ export async function writeSettings(db: ExtensionSqliteDatabase, settings: Vault
     [SETTINGS_KEY, JSON.stringify(settingsOf(settings))],
   )
 }
+
+/** What moving the agent's folder does to the pages already in the old one. */
+export function movedAgentFolderText(before: string, after: string) {
+  if (before.toLowerCase() === after.toLowerCase()) return ''
+  return ` The agent's pages already in ${before} stay there and now read as yours. Project notes in ${before}/Projects stay with their projects and out of Personal notes.`
+}

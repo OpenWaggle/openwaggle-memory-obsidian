@@ -3,6 +3,10 @@
  * `<agent folder>/Projects/<project name>/`, named after the project's folder, with a short number
  * when another project already has that name. A project gets its folder the first time an
  * operation names it, and keeps it, so two projects whose folders share a name stay apart.
+ *
+ * Each `Projects/` folder that held project folders is recorded (`project_roots`): when the person
+ * moves the agent's folder, the project notes in the old one stay out of Personal notes and with
+ * their projects.
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { pageFileStem } from '../shared/page-names.ts'
@@ -42,4 +46,22 @@ export async function ensureProjectFolder(db: ExtensionSqliteDatabase, projectPa
     name,
   ])
   return projectFolders(db)
+}
+
+interface RootRow {
+  readonly folder: string
+}
+
+/** Every `Projects/` folder that held project folders, current one included once recorded. */
+export async function projectRoots(db: ExtensionSqliteDatabase) {
+  const rows = await db.query<RootRow>('SELECT folder FROM project_roots ORDER BY folder')
+  return rows.map((row) => row.folder)
+}
+
+/** Records `root` as a `Projects/` folder, once; returns every one recorded. */
+export async function recordProjectRoot(db: ExtensionSqliteDatabase, root: string) {
+  const known = await projectRoots(db)
+  if (known.some((folder) => folder.toLowerCase() === root.toLowerCase())) return known
+  await db.run('INSERT OR IGNORE INTO project_roots (folder) VALUES (?)', [root])
+  return projectRoots(db)
 }

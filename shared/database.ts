@@ -8,6 +8,8 @@
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
  *   rebuilt from it when the vault changes (`main/vault-index.ts`).
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
+ * - `project_roots`: every `<agent folder>/Projects/` used, so none becomes Personal notes when
+ *   the agent's folder changes.
  * - `page_backup`: a page the user wrote, kept while a pin rewrites it in place, by vault root and
  *   path, with the bytes the pin meant to write (`main/page-backup.ts`).
  */
@@ -99,6 +101,11 @@ export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
       'DROP TABLE page_backup',
       'ALTER TABLE page_backup_by_root RENAME TO page_backup',
     ],
+  },
+  {
+    version: 3,
+    name: 'every projects folder used',
+    sql: ['CREATE TABLE project_roots (folder TEXT PRIMARY KEY)'],
   },
 ]
 

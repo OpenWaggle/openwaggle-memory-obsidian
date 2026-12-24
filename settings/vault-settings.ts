@@ -18,6 +18,7 @@ import {
 import { indexedPageCounts, openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
 import {
   DEFAULT_AGENT_FOLDER,
+  movedAgentFolderText,
   readSettings,
   settingsOf,
   type VaultSettings,
@@ -148,9 +149,12 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
       ? Promise.reject(new Error('This version of OpenWaggle has no extension SQLite.'))
       : openVaultDatabase(sqlite)
 
+  let savedAgentFolder = DEFAULT_AGENT_FOLDER
+
   async function load() {
     const db = await opened
     const settings = await readSettings(db)
+    savedAgentFolder = settings.agentFolder
     vaultPath.value = settings.vaultPath ?? ''
     agentFolder.value = settings.agentFolder === DEFAULT_AGENT_FOLDER ? '' : settings.agentFolder
     excluded.value = settings.excludedFolders.join('\n')
@@ -160,12 +164,15 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
 
   async function store(settings: VaultSettings) {
     try {
-      await writeSettings(await opened, settings)
+      const stored = settingsOf(settings)
+      await writeSettings(await opened, stored)
       await context.sdk.memory.notifyChanged(VAULT_PROVIDER_ID)
+      const moved = movedAgentFolderText(savedAgentFolder, stored.agentFolder)
+      savedAgentFolder = stored.agentFolder
       status.textContent =
-        settings.vaultPath === null
+        stored.vaultPath === null
           ? 'Saved. Choose a vault folder to use the vault.'
-          : 'Saved. OpenWaggle reads the vault again.'
+          : `Saved. OpenWaggle reads the vault again.${moved}`
     } catch (error) {
       status.textContent = problemText(error)
     } finally {
