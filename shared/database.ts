@@ -119,6 +119,20 @@ export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
       "DELETE FROM meta WHERE key = 'root'",
     ],
   },
+  {
+    version: 5,
+    name: 'one project per folder',
+    // `folder_key` is the folder's name as `foldPath` compares it, written by the provider; rows
+    // from before get SQLite's `lower`. Two processes that raced to the same name keep the first.
+    sql: [
+      'ALTER TABLE projects ADD COLUMN folder_key TEXT',
+      'UPDATE projects SET folder_key = lower(folder)',
+      `DELETE FROM projects WHERE rowid NOT IN (
+        SELECT min(rowid) FROM projects GROUP BY folder_key
+      )`,
+      'CREATE UNIQUE INDEX projects_folder_key ON projects (folder_key)',
+    ],
+  },
 ]
 
 /** Opens the extension's database and brings its schema up to date. */
