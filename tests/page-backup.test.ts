@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { chmod, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { rewriteUserPage } from '../main/page-backup.ts'
+import { PagePinError } from '../shared/page-file.ts'
 import { VAULT_DATABASE, VAULT_MIGRATIONS } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
@@ -80,6 +83,17 @@ describe('a backup left by a pin that could not finish (decision 24)', () => {
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
 
     expect(await vault.read('Travel.md')).toBe(ORIGINAL)
+  })
+
+  it('is put back over what a failed put-back of itself left', async () => {
+    const vault = await vaultWith()
+    const modified = await pageAt(vault, 'Travel.md', 'Window ')
+    await leaveBackup(vault, 'Travel.md', { writtenAt: modified - 10 })
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    expect(await vault.read('Travel.md')).toBe(ORIGINAL)
+    expect(await backups(vault)).toEqual([])
   })
 
   it('is dropped when the page holds what the write meant to write', async () => {
@@ -191,6 +205,50 @@ describe('a vault switch', () => {
 
     await vault.list()
 
+    expect(await backups(vault)).toEqual([])
+  })
+})
+
+describe('a pin while another write to the page may be running', () => {
+  it('is refused, and the unsettled backup keeps the original', async () => {
+    const vault = await vaultWith(() => Date.now())
+    await pageAt(vault, 'Travel.md', '---\nopenwaggle: al')
+    await leaveBackup(vault, 'Travel.md', { writtenAt: Date.now() - 5 * SECOND_MS })
+
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow('Travel.md cannot be pinned. Another write to this page is in progress.')
+
+    expect(await vault.read('Travel.md')).toBe('---\nopenwaggle: al')
+    const [row] = await vault.db.query<{ content: Uint8Array; kept: number }>(
+      'SELECT content, kept FROM page_backup',
+    )
+    expect(new TextDecoder().decode(row?.content)).toBe(ORIGINAL)
+    expect(row?.kept).toBe(0)
+  })
+})
+
+describe('a page that changes while the pin is prepared', () => {
+  it('is left with the change, the pin refused and no backup kept', async () => {
+    const vault = await vaultWith()
+    await pageAt(vault, 'Travel.md', ORIGINAL)
+    const root = await realpath(vault.vault)
+
+    await expect(
+      rewriteUserPage({
+        db: vault.db,
+        root,
+        path: 'Travel.md',
+        now: Date.now(),
+        edit: (content) => {
+          // Obsidian saves the page between the read and the write.
+          writeFileSync(vault.file('Travel.md'), 'Window seat, and an aisle on trains.\n')
+          return `---\nopenwaggle: always\n---\n${content}`
+        },
+      }),
+    ).rejects.toThrow(PagePinError)
+
+    expect(await vault.read('Travel.md')).toBe('Window seat, and an aisle on trains.\n')
     expect(await backups(vault)).toEqual([])
   })
 })

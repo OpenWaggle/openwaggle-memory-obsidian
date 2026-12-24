@@ -7,8 +7,8 @@
  *
  * A backup a crash or a failed put-back left is put back before a later write only when the page
  * still looks like that write's leftovers: the page is the start of what the write meant to put
- * there (an interrupted write leaves that), and it was last modified around the time the backup
- * was taken. A page modified before the backup, or well after it, or holding anything else, was
+ * there (an interrupted write leaves that) or of the backup itself (an interrupted put-back), and
+ * it was last modified around the time the backup was taken. A page modified before the backup, or well after it, or holding anything else, was
  * changed by someone else, and the backup is kept instead. A backup taken moments ago may belong
  * to a write still running in another OpenWaggle process (the app and its Session Host each run
  * the provider), so it is left alone until it is older than `IN_FLIGHT_MS`.
@@ -20,6 +20,8 @@ import {
   absolutePath,
   BYTE_ORDER_MARK,
   isNotFound,
+  pageStat,
+  type VaultFileStat,
   putPageBytes,
   readPageBytes,
   rewritePageInPlace,
@@ -75,9 +77,16 @@ async function modifiedMs(root: string, pagePath: string) {
   }
 }
 
-/** Whether the page now is what a failed write of this backup left, so the backup goes back. */
+/**
+ * Whether the page now is what a failed write of this backup left, so the backup goes back: the
+ * start of the bytes the write meant to write, or of the backup when putting it back failed too.
+ */
 async function leftByFailedWrite(root: string, row: BackupRow, page: Uint8Array) {
-  if (row.intended !== null && !isStartOf(page, new Uint8Array(row.intended))) return false
+  const leftovers =
+    row.intended === null ||
+    isStartOf(page, new Uint8Array(row.intended)) ||
+    isStartOf(page, new Uint8Array(row.content))
+  if (!leftovers) return false
   const modified = await modifiedMs(root, row.path)
   return (
     modified !== null &&
@@ -170,10 +179,23 @@ function utf8Text(bytes: Uint8Array) {
   }
 }
 
+function sameStamp(left: VaultFileStat | null, right: VaultFileStat | null) {
+  return (
+    left !== null &&
+    right !== null &&
+    left.modifiedAt === right.modifiedAt &&
+    left.size === right.size
+  )
+}
+
 /**
  * Rewrites a page the user wrote in place with `edit` applied to its text (without a leading byte
  * order mark, which is kept). The page's bytes are backed up first and put back when the write
  * fails. False when the page is gone; unchanged when `edit` returns the same text.
+ *
+ * `PagePinError` when another write to the page has an unsettled backup (it may still be running,
+ * in this process or another), or when the page changed while the pin was prepared, such as an
+ * Obsidian autosave: the pin is not written over a change it did not read.
  */
 export async function rewriteUserPage(input: {
   readonly db: ExtensionSqliteDatabase
@@ -182,8 +204,9 @@ export async function rewriteUserPage(input: {
   readonly edit: (content: string) => string
   readonly now: number
 }) {
+  const before = await pageStat(input.root, input.path)
   const original = await readPageBytes(input.root, input.path)
-  if (original === null) return false
+  if (original === null || before === null) return false
   const decoded = utf8Text(original)
   const text = decoded.startsWith(BYTE_ORDER_MARK) ? decoded.slice(BYTE_ORDER_MARK.length) : decoded
   const edited = input.edit(text)
@@ -194,13 +217,22 @@ export async function rewriteUserPage(input: {
       ? `${BYTE_ORDER_MARK}${edited}`
       : edited,
   )
-  await input.db.run(
+  // A kept backup (the page changed since) is replaced; an unsettled one is never overwritten.
+  const backedUp = await input.db.run(
     `INSERT INTO page_backup (root, path, content, intended, written_at, kept)
       VALUES (?, ?, ?, ?, ?, 0)
       ON CONFLICT (root, path) DO UPDATE SET content = excluded.content,
-        intended = excluded.intended, written_at = excluded.written_at, kept = 0`,
+        intended = excluded.intended, written_at = excluded.written_at, kept = 0
+      WHERE page_backup.kept = 1`,
     [input.root, input.path, original, intended, input.now],
   )
+  if (backedUp.changes === 0) {
+    throw new PagePinError('Another write to this page is in progress. Try again in a moment.')
+  }
+  if (!sameStamp(before, await pageStat(input.root, input.path).catch(() => null))) {
+    await forget(input)
+    throw new PagePinError('It changed while the pin was being written. Pin it again.')
+  }
   try {
     await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
   } catch (error) {
