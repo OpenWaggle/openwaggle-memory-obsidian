@@ -1,5 +1,5 @@
 /** The extension's database: 0.1.0's schema, and a database a development build made before it. */
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import type {
   ExtensionSqliteDatabase,
   ExtensionSqliteParams,
@@ -595,5 +595,33 @@ describe('a newer release that migrates the file while this build opens it', () 
       'This vault index was made by a newer version of Obsidian Vault Memory; update the extension.',
     )
     expect(raced).toBe(true)
+  })
+})
+
+describe('the provider whose database open fails once', () => {
+  it('logs the first failure and opens', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+    let registered: MemoryProviderDefinition | undefined
+    const memory = {
+      registerProvider: (definition: MemoryProviderDefinition) => {
+        registered = definition
+        return () => undefined
+      },
+      notifyChanged: () => undefined,
+    }
+    try {
+      const stop = await activate({
+        sdk: { memory, sqlite: failingMigrate(sqlite(), 1) },
+      } as never)
+
+      expect(warn).toHaveBeenCalledWith(
+        '[memory-obsidian] Opening the vault index failed once; trying again',
+        { error: 'database is locked (1)' },
+      )
+      expect(await registered?.getStatus?.()).toMatchObject({ state: 'needs-setup' })
+      if (typeof stop === 'function') await stop()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
