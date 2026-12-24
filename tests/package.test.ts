@@ -1,10 +1,12 @@
 /**
- * The package as OpenWaggle installs it from npm: a manifest OpenWaggle accepts, a tarball with
- * only the files it runs and every file the manifest names, the provider the manifest declares matching the one `trusted.main` registers, and a bundled
- * `dist/main.mjs` that activates on its own (`bun run build` first; `bun run test` does).
+ * The package as OpenWaggle installs it from npm: a manifest OpenWaggle accepts that lists every
+ * source file, a tarball with the bundles, the sources people can read and every file the manifest
+ * names, and no test or fixture, the provider the manifest declares matching the one
+ * `trusted.main` registers, and a bundled `dist/main.mjs` that activates on its own (`bun run
+ * build` first; `bun run test` does).
  */
 import { describe, expect, it } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type {
   ExtensionMainBrokerSdk,
@@ -37,6 +39,18 @@ async function packageJson() {
   }
 }
 
+/** Every TypeScript file below `folder`, as a path from the package root. */
+async function sourceFiles(folder: string): Promise<string[]> {
+  const entries = await readdir(path.join(root, folder), { withFileTypes: true })
+  const files: string[] = []
+  for (const entry of entries) {
+    const child = `${folder}/${entry.name}`
+    if (entry.isDirectory()) files.push(...(await sourceFiles(child)))
+    else if (entry.name.endsWith('.ts')) files.push(child)
+  }
+  return files
+}
+
 /** The files `npm pack` puts in the tarball, which is what OpenWaggle's npm install copies. */
 function packedFiles() {
   const packed = Bun.spawnSync(['npm', 'pack', '--dry-run', '--json', '--ignore-scripts'], {
@@ -49,19 +63,36 @@ function packedFiles() {
 }
 
 describe('the extension package', () => {
-  it('packs only the files OpenWaggle installs, and every file the manifest names', async () => {
+  it('has a manifest OpenWaggle accepts, listing every source file', async () => {
+    const declared = (await manifest()).sourceFiles
+    const found = [
+      ...(await sourceFiles('main')),
+      ...(await sourceFiles('settings')),
+      ...(await sourceFiles('shared')),
+    ]
+
+    expect(declared.toSorted()).toEqual(['package.json', ...found].toSorted())
+  })
+
+  it('packs the bundles, the sources and every file the manifest names, and no test', async () => {
     const declared = await manifest()
     const packed = packedFiles()
 
-    expect(packed).toEqual([
-      'CHANGELOG.md',
-      'LICENSE',
-      'README.md',
-      'dist/main.mjs',
-      'dist/settings.js',
-      'openwaggle.extension.json',
-      'package.json',
-    ])
+    expect(packed).toEqual(
+      [
+        'CHANGELOG.md',
+        'LICENSE',
+        'README.md',
+        'dist/main.mjs',
+        'dist/settings.js',
+        'openwaggle.extension.json',
+        'package.json',
+        'tsconfig.json',
+        ...(await sourceFiles('main')),
+        ...(await sourceFiles('settings')),
+        ...(await sourceFiles('shared')),
+      ].toSorted(),
+    )
     // OpenWaggle refuses to run a package missing a declared source file or built artifact.
     const named = [
       ...declared.sourceFiles,
@@ -70,6 +101,10 @@ describe('the extension package', () => {
       ...(declared.contributions?.settingsSections ?? []).map((section) => section.entry),
     ]
     for (const file of named) expect(packed).toContain(file)
+    const testsOrFixtures = packed.filter((file) =>
+      /(?:^|\/)(?:tests?|__tests__|fixtures?|scripts)\/|\.(?:test|spec)\.[cm]?[jt]s$/u.test(file),
+    )
+    expect(testsOrFixtures).toEqual([])
   })
 
   it('names its repository and the keyword OpenWaggle lists extensions by, at one version', async () => {

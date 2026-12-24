@@ -20,6 +20,10 @@
   "files": [
     "dist/main.mjs",
     "dist/settings.js",
+    "main",
+    "settings",
+    "shared",
+    "tsconfig.json",
     "openwaggle.extension.json",
     "README.md",
     "LICENSE",
