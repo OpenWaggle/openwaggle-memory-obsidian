@@ -5,7 +5,9 @@ import type {
   ExtensionSqliteParams,
   MemoryProviderDefinition,
 } from '@openwaggle/extension-sdk'
+import { createHash } from 'node:crypto'
 import { activate } from '../main/activate.ts'
+import { VaultIndex } from '../main/vault-index.ts'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -460,5 +462,34 @@ describe('a development database another process builds again while this one rea
     expect(raced).toBe(true)
     expect(await userVersion(db)).toBe(1)
     expect(await projectFolders(db)).toEqual(new Map([['/code/app', 'app']]))
+  })
+})
+
+describe("0.1.0's version 1", () => {
+  it('never changes, since installed databases already have it', () => {
+    // Changing version 1 breaks every database 0.1.0 made: append a migration instead
+    // (docs/releasing.md). This hash changes only when version 1 does.
+    const hash = createHash('sha256').update(JSON.stringify(VAULT_MIGRATIONS[0])).digest('hex')
+
+    expect(VAULT_MIGRATIONS[0]?.version).toBe(1)
+    expect(hash).toBe('b62103ab27f2a8bf708ac23955f9d3352562a2cd674531802243a19dfcdf65fc')
+  })
+
+  it('keeps its mark when the index is emptied for another vault', async () => {
+    const created = sqlite()
+    const db = await openVaultDatabase(created)
+    await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    const index = new VaultIndex(db)
+
+    expect(await index.useRoot('/Users/me/Vault')).toBe(true)
+    expect(await index.useRoot('/Users/me/Other vault')).toBe(true)
+
+    expect(await applicationId(db)).toBe(VAULT_APPLICATION_ID)
+    const again = await openVaultDatabase(created)
+    // Opened as a release's database, not built again: the settings and the index's vault stay.
+    expect(await again.query('SELECT value FROM settings')).toEqual([{ value: '/Users/me/Vault' }])
+    expect(await again.query("SELECT value FROM meta WHERE key = 'root'")).toEqual([
+      { value: '/Users/me/Other vault' },
+    ])
   })
 })
