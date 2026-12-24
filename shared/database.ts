@@ -4,7 +4,8 @@
  * the same name, so the Host gives them the same file; each `open` returns its own handle.
  *
  * - `settings`: the vault folder, the agent's folder and the folders left out (`settings.ts`).
- * - `meta`: which vault the index below was built from.
+ * - `meta`: which vault the index below was built from, and the mark `schema = vault-1` that every
+ *   database a release made carries (a later migration never removes it).
  * - `pages`, `passages`, `passages_fts`, `passage_vectors`: the search index, a cache of the vault
  *   rebuilt from it when the vault changes (`main/vault-index.ts`).
  * - `projects`: the folder each project's notes live in, under `<agent folder>/Projects/`.
@@ -23,6 +24,9 @@ export const VAULT_PROVIDER_ID = 'obsidian'
 
 /** The settings section's contribution ID, the provider's `settingsSectionId`. */
 export const VAULT_SETTINGS_SECTION_ID = 'obsidian.settings'
+
+/** The `meta` row that marks a database a release made, from 0.1.0's version 1 on. */
+const SCHEMA_MARK = { key: 'schema', value: 'vault-1' } as const
 
 /**
  * The schema of 0.1.0, the first release, as one migration. Every statement may run again: the
@@ -89,14 +93,30 @@ const VAULT_SCHEMA: readonly string[] = [
     kept INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (root, path)
   )`,
+  `INSERT OR IGNORE INTO meta (key, value) VALUES ('${SCHEMA_MARK.key}', '${SCHEMA_MARK.value}')`,
 ]
 
-/** The schema's version, SQLite's `user_version` once it is in place. */
-export const VAULT_SCHEMA_VERSION = 1
-
+/**
+ * The schema's migrations. Version 1 is 0.1.0's and never changes, since installed databases
+ * already have it; a later schema change is a new migration appended here, which the Host applies
+ * to a database that has version 1 the usual way.
+ */
 export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
-  { version: VAULT_SCHEMA_VERSION, name: 'vault index', sql: VAULT_SCHEMA },
+  { version: 1, name: 'vault index', sql: VAULT_SCHEMA },
 ]
+
+/** Opening a database a newer version of the extension migrated, which this one leaves alone. */
+export class NewerVaultDatabaseError extends Error {
+  readonly version: number
+
+  constructor(version: number) {
+    super(
+      'This vault index was made by a newer version of Obsidian Vault Memory; update the extension.',
+    )
+    this.name = 'NewerVaultDatabaseError'
+    this.version = version
+  }
+}
 
 /**
  * Every table a build before 0.1.0 made, so a development database is emptied whole. Dropping a
@@ -123,23 +143,17 @@ interface NameRow {
   readonly name: string
 }
 
-interface SettingRow {
-  readonly key: string
-  readonly value: string
-}
-
-interface ProjectRow {
-  readonly project_path: string
+interface FolderRow {
   readonly folder: string
 }
 
-interface BackupRow {
-  readonly root: string | null
-  readonly path: string
-  readonly content: Uint8Array
-  readonly intended: Uint8Array | null
-  readonly written_at: number
-  readonly kept: number
+type DatabaseState =
+  | { readonly kind: 'new' | 'development' | 'release' }
+  | { readonly kind: 'newer'; readonly version: number }
+
+async function tablesOf(db: ExtensionSqliteDatabase) {
+  const rows = await db.query<NameRow>("SELECT name FROM sqlite_master WHERE type = 'table'")
+  return new Set(rows.map((row) => row.name))
 }
 
 async function columnsOf(db: ExtensionSqliteDatabase, table: string) {
@@ -147,131 +161,151 @@ async function columnsOf(db: ExtensionSqliteDatabase, table: string) {
   return new Set(rows.map((row) => row.name))
 }
 
-/**
- * Whether the database was made by a build from before 0.1.0: a schema version above this one,
- * or version 1 without the tables and columns 0.1.0's version 1 has.
- */
-async function isDevelopmentDatabase(db: ExtensionSqliteDatabase) {
-  const version = Number((await db.get<VersionRow>('PRAGMA user_version'))?.user_version ?? 0)
-  if (version === 0) return false
-  if (version !== VAULT_SCHEMA_VERSION) return true
-  const [projects, roots, backups] = await Promise.all([
-    columnsOf(db, 'projects'),
-    columnsOf(db, 'project_roots'),
-    columnsOf(db, 'page_backup'),
+async function hasSchemaMark(db: ExtensionSqliteDatabase) {
+  if (!(await tablesOf(db)).has('meta')) return false
+  const row = await db.get<{ readonly value: string }>('SELECT value FROM meta WHERE key = ?', [
+    SCHEMA_MARK.key,
   ])
-  return !projects.has('folder_key') || roots.size === 0 || !backups.has('intended')
+  return row?.value === SCHEMA_MARK.value
 }
 
-/** What a development database holds that the index cannot build again from the vault. */
-async function keptFromDevelopment(db: ExtensionSqliteDatabase) {
-  const tables = new Set(
-    (await db.query<NameRow>("SELECT name FROM sqlite_master WHERE type = 'table'")).map(
-      (row) => row.name,
-    ),
-  )
-  const settings = tables.has('settings')
-    ? await db.query<SettingRow>('SELECT key, value FROM settings')
-    : []
-  const projects = tables.has('projects')
-    ? await db.query<ProjectRow>('SELECT project_path, folder FROM projects ORDER BY rowid')
-    : []
-  const roots = tables.has('project_roots')
-    ? await db.query<NameRow>('SELECT folder AS name FROM project_roots')
-    : []
-  let backups: readonly BackupRow[] = []
+/**
+ * What made the database: nothing yet; a build from before 0.1.0 (a version without the release
+ * mark); a release this build knows; or a newer release, with a version above `newest`.
+ */
+async function stateOf(db: ExtensionSqliteDatabase, newest: number): Promise<DatabaseState> {
+  const version = Number((await db.get<VersionRow>('PRAGMA user_version'))?.user_version ?? 0)
+  if (version === 0) return { kind: 'new' }
+  if (!(await hasSchemaMark(db))) return { kind: 'development' }
+  if (version > newest) return { kind: 'newer', version }
+  return { kind: 'release' }
+}
+
+/** Statements that copy what a development database holds into `temp.keep_*` tables. */
+async function snapshotStatements(db: ExtensionSqliteDatabase) {
+  const tables = await tablesOf(db)
+  const statements: { readonly sql: string; readonly params?: string[] }[] = [
+    'CREATE TEMP TABLE keep_settings (key TEXT, value TEXT)',
+    'CREATE TEMP TABLE keep_projects (position INTEGER, project_path TEXT, folder TEXT)',
+    'CREATE TEMP TABLE keep_roots (folder TEXT)',
+    `CREATE TEMP TABLE keep_backups (
+      root TEXT, path TEXT, content BLOB, intended BLOB, written_at REAL, kept INTEGER
+    )`,
+    'CREATE TEMP TABLE folder_keys (folder TEXT PRIMARY KEY, folder_key TEXT NOT NULL)',
+  ].map((sql) => ({ sql }))
+  if (tables.has('settings')) {
+    statements.push({ sql: 'INSERT INTO temp.keep_settings SELECT key, value FROM main.settings' })
+  }
+  if (tables.has('projects')) {
+    statements.push({
+      sql: `INSERT INTO temp.keep_projects SELECT rowid, project_path, folder FROM main.projects`,
+    })
+    // SQLite cannot compose Unicode, so the folder keys are worked out here and joined in.
+    const folders = await db.query<FolderRow>('SELECT DISTINCT folder FROM projects')
+    for (const { folder } of folders) {
+      statements.push({
+        sql: 'INSERT OR IGNORE INTO temp.folder_keys (folder, folder_key) VALUES (?, ?)',
+        params: [folder, foldPath(folder)],
+      })
+    }
+  }
+  if (tables.has('project_roots')) {
+    statements.push({ sql: 'INSERT INTO temp.keep_roots SELECT folder FROM main.project_roots' })
+  }
   if (tables.has('page_backup')) {
     const columns = await columnsOf(db, 'page_backup')
     // The earliest backups kept no vault; they belong to the vault the index was built from.
-    const root = columns.has('root')
-      ? 'root'
-      : tables.has('meta')
-        ? "(SELECT value FROM meta WHERE key = 'root')"
-        : 'NULL'
+    const root = columns.has('root') ? 'root' : "(SELECT value FROM main.meta WHERE key = 'root')"
     const intended = columns.has('intended') ? 'intended' : 'NULL'
-    backups = await db.query<BackupRow>(
-      `SELECT ${root} AS root, path, content, ${intended} AS intended, written_at, kept
-        FROM page_backup`,
-    )
+    statements.push({
+      sql: `INSERT INTO temp.keep_backups
+        SELECT ${root}, path, content, ${intended}, written_at, kept FROM main.page_backup`,
+    })
   }
-  return { settings, projects, roots, backups }
+  return statements
 }
+
+const RESTORE_STATEMENTS = [
+  'INSERT INTO settings (key, value) SELECT key, value FROM temp.keep_settings',
+  // The first of two projects that share a folder name keeps it.
+  `INSERT OR IGNORE INTO projects (project_path, folder, folder_key)
+    SELECT kept.project_path, kept.folder, coalesce(keys.folder_key, lower(kept.folder))
+    FROM temp.keep_projects AS kept LEFT JOIN temp.folder_keys AS keys USING (folder)
+    ORDER BY kept.position`,
+  'INSERT OR IGNORE INTO project_roots (folder) SELECT folder FROM temp.keep_roots',
+  `INSERT OR IGNORE INTO page_backup (root, path, content, intended, written_at, kept)
+    SELECT root, path, content, intended, written_at, coalesce(kept, 0) FROM temp.keep_backups
+    WHERE root IS NOT NULL AND root != '' AND path IS NOT NULL AND content IS NOT NULL
+      AND written_at IS NOT NULL`,
+  ...['keep_settings', 'keep_projects', 'keep_roots', 'keep_backups', 'folder_keys', 'guard'].map(
+    (table) => `DROP TABLE temp.${table}`,
+  ),
+]
 
 /**
  * Builds a development database again with 0.1.0's schema, keeping the settings, each project's
  * folder (the first of two that share a folder name), the `Projects/` folders used and the page
  * backups that name their vault. The search index is dropped and the next operation builds it
- * again from the vault. All in one transaction, so a failure leaves the database as it was.
+ * again from the vault.
+ *
+ * One transaction (the Host's takes the write lock first) checks that no other process put the
+ * release mark in since this one looked, copies what is kept, drops every table and puts the
+ * schema and the copies in. A failure, that check included, leaves the database as it was.
  */
 async function rebuildDevelopmentDatabase(db: ExtensionSqliteDatabase) {
-  const kept = await keptFromDevelopment(db)
-  const folderKeys = new Set<string>()
-  const projects = kept.projects.filter((project) => {
-    const key = foldPath(project.folder)
-    if (folderKeys.has(key)) return false
-    folderKeys.add(key)
-    return true
-  })
+  const snapshot = await snapshotStatements(db)
   await db.transaction([
-    ...DEVELOPMENT_TABLES.map((table) => ({ sql: `DROP TABLE IF EXISTS ${table}` })),
+    { sql: 'CREATE TABLE IF NOT EXISTS main.meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)' },
+    { sql: 'CREATE TEMP TABLE guard (marks INTEGER NOT NULL CHECK (marks = 0))' },
+    {
+      sql: 'INSERT INTO temp.guard SELECT count(*) FROM main.meta WHERE key = ?',
+      params: [SCHEMA_MARK.key],
+    },
+    ...snapshot,
+    ...DEVELOPMENT_TABLES.map((table) => ({ sql: `DROP TABLE IF EXISTS main.${table}` })),
     ...VAULT_SCHEMA.map((sql) => ({ sql })),
-    ...kept.settings.map((setting) => ({
-      sql: 'INSERT INTO settings (key, value) VALUES (?, ?)',
-      params: [setting.key, setting.value],
-    })),
-    ...projects.map((project) => ({
-      sql: 'INSERT INTO projects (project_path, folder, folder_key) VALUES (?, ?, ?)',
-      params: [project.project_path, project.folder, foldPath(project.folder)],
-    })),
-    ...kept.roots.map((root) => ({
-      sql: 'INSERT INTO project_roots (folder) VALUES (?)',
-      params: [root.name],
-    })),
-    ...kept.backups.flatMap((backup) =>
-      backup.root === null || backup.root === ''
-        ? []
-        : [
-            {
-              sql: `INSERT INTO page_backup (root, path, content, intended, written_at, kept)
-                VALUES (?, ?, ?, ?, ?, ?)`,
-              params: [
-                backup.root,
-                backup.path,
-                backup.content,
-                backup.intended,
-                backup.written_at,
-                backup.kept,
-              ],
-            },
-          ],
-    ),
-    { sql: `PRAGMA user_version = ${String(VAULT_SCHEMA_VERSION)}` },
+    ...RESTORE_STATEMENTS.map((sql) => ({ sql })),
+    { sql: 'PRAGMA user_version = 1' },
   ])
+}
+
+async function prepareSchema(
+  db: ExtensionSqliteDatabase,
+  migrations: readonly ExtensionSqliteMigration[],
+) {
+  const newest = Math.max(0, ...migrations.map((migration) => migration.version))
+  const state = await stateOf(db, newest)
+  if (state.kind === 'newer') throw new NewerVaultDatabaseError(state.version)
+  if (state.kind === 'development') {
+    await rebuildDevelopmentDatabase(db).catch(async (error: unknown) => {
+      // Another process built it again first; otherwise the rebuild failed.
+      if ((await stateOf(db, newest)).kind === 'development') throw error
+    })
+  }
+  await db.migrate(migrations)
 }
 
 /**
  * Opens the extension's database and brings its schema up to date. A database a build from
- * before 0.1.0 made is built again first (`rebuildDevelopmentDatabase`).
+ * before 0.1.0 made is built again first (`rebuildDevelopmentDatabase`). One a newer version of
+ * the extension migrated is never changed: `NewerVaultDatabaseError`.
  */
-export async function openVaultDatabase(sqlite: {
-  readonly open: (name: string) => Promise<ExtensionSqliteDatabase>
-}) {
+export async function openVaultDatabase(
+  sqlite: { readonly open: (name: string) => Promise<ExtensionSqliteDatabase> },
+  migrations: readonly ExtensionSqliteMigration[] = VAULT_MIGRATIONS,
+) {
   const db = await sqlite.open(VAULT_DATABASE)
   try {
-    await prepareSchema(db).catch(async () => {
+    await prepareSchema(db, migrations).catch(async (error: unknown) => {
+      if (error instanceof NewerVaultDatabaseError) throw error
       // Another process may have been setting up the same file at that moment: once more.
-      await prepareSchema(db)
+      await prepareSchema(db, migrations)
     })
   } catch (error) {
     await db.close().catch(() => undefined)
     throw error
   }
   return db
-}
-
-async function prepareSchema(db: ExtensionSqliteDatabase) {
-  if (await isDevelopmentDatabase(db)) await rebuildDevelopmentDatabase(db)
-  await db.migrate(VAULT_MIGRATIONS)
 }
 
 interface CountRow {
