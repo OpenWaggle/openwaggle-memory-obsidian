@@ -24,11 +24,15 @@ export const VAULT_PROVIDER_ID = 'obsidian'
 /** The settings section's contribution ID, the provider's `settingsSectionId`. */
 export const VAULT_SETTINGS_SECTION_ID = 'obsidian.settings'
 
-/** The schema of 0.1.0, the first release, as one migration. */
+/**
+ * The schema of 0.1.0, the first release, as one migration. Every statement may run again: the
+ * Host reads the version before it takes the write lock, so two processes opening a new file at
+ * once may both apply it.
+ */
 const VAULT_SCHEMA: readonly string[] = [
-  'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
-  'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
-  `CREATE TABLE pages (
+  'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS pages (
     path TEXT PRIMARY KEY,
     path_key TEXT NOT NULL,
     modified_at REAL NOT NULL,
@@ -40,7 +44,7 @@ const VAULT_SCHEMA: readonly string[] = [
     agent_json TEXT,
     agent_retired INTEGER NOT NULL DEFAULT 0
   )`,
-  `CREATE TABLE passages (
+  `CREATE TABLE IF NOT EXISTS passages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL,
     path_key TEXT NOT NULL,
@@ -48,35 +52,35 @@ const VAULT_SCHEMA: readonly string[] = [
     title TEXT NOT NULL,
     text TEXT NOT NULL
   )`,
-  'CREATE INDEX passages_path ON passages (path)',
-  `CREATE VIRTUAL TABLE passages_fts USING fts5(
+  'CREATE INDEX IF NOT EXISTS passages_path ON passages (path)',
+  `CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
     title,
     text,
     content = 'passages',
     content_rowid = 'id',
     tokenize = 'unicode61 remove_diacritics 2'
   )`,
-  `CREATE TABLE passage_vectors (
+  `CREATE TABLE IF NOT EXISTS passage_vectors (
     passage_id INTEGER PRIMARY KEY,
     model TEXT NOT NULL,
     vector BLOB NOT NULL
   )`,
-  `CREATE TRIGGER passages_added AFTER INSERT ON passages BEGIN
+  `CREATE TRIGGER IF NOT EXISTS passages_added AFTER INSERT ON passages BEGIN
     INSERT INTO passages_fts (rowid, title, text) VALUES (new.id, new.title, new.text);
   END`,
-  `CREATE TRIGGER passages_removed AFTER DELETE ON passages BEGIN
+  `CREATE TRIGGER IF NOT EXISTS passages_removed AFTER DELETE ON passages BEGIN
     INSERT INTO passages_fts (passages_fts, rowid, title, text)
       VALUES ('delete', old.id, old.title, old.text);
     DELETE FROM passage_vectors WHERE passage_id = old.id;
   END`,
   // `folder_key` is the folder's name as `foldPath` compares it, so two projects never share one.
-  `CREATE TABLE projects (
+  `CREATE TABLE IF NOT EXISTS projects (
     project_path TEXT PRIMARY KEY,
     folder TEXT NOT NULL,
     folder_key TEXT NOT NULL UNIQUE
   )`,
-  'CREATE TABLE project_roots (folder TEXT PRIMARY KEY)',
-  `CREATE TABLE page_backup (
+  'CREATE TABLE IF NOT EXISTS project_roots (folder TEXT PRIMARY KEY)',
+  `CREATE TABLE IF NOT EXISTS page_backup (
     root TEXT NOT NULL,
     path TEXT NOT NULL,
     content BLOB NOT NULL,
@@ -253,9 +257,21 @@ export async function openVaultDatabase(sqlite: {
   readonly open: (name: string) => Promise<ExtensionSqliteDatabase>
 }) {
   const db = await sqlite.open(VAULT_DATABASE)
+  try {
+    await prepareSchema(db).catch(async () => {
+      // Another process may have been setting up the same file at that moment: once more.
+      await prepareSchema(db)
+    })
+  } catch (error) {
+    await db.close().catch(() => undefined)
+    throw error
+  }
+  return db
+}
+
+async function prepareSchema(db: ExtensionSqliteDatabase) {
   if (await isDevelopmentDatabase(db)) await rebuildDevelopmentDatabase(db)
   await db.migrate(VAULT_MIGRATIONS)
-  return db
 }
 
 interface CountRow {

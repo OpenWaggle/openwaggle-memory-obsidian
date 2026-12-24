@@ -2,7 +2,10 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
-import { openVaultDatabase, VAULT_DATABASE } from '../shared/database.ts'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openVaultDatabase, VAULT_DATABASE, VAULT_MIGRATIONS } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 
 const sqlites: ReturnType<typeof createTestSqlite>[] = []
@@ -14,8 +17,11 @@ function sqlite() {
   return created
 }
 
-afterEach(() => {
+const folders: string[] = []
+
+afterEach(async () => {
   for (const created of sqlites.splice(0)) created.closeAll()
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
 
 async function schemaOf(db: ExtensionSqliteDatabase) {
@@ -81,6 +87,30 @@ describe('a new database', () => {
 
     expect(await again.query('SELECT value FROM settings')).toEqual([{ value: '/Users/me/Vault' }])
     expect(await again.query('SELECT path FROM pages')).toEqual([{ path: 'Plan.md' }])
+  })
+})
+
+describe('a new file two processes open at once', () => {
+  it('opens in both, each applying version 1 over the other', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const first = createTestSqlite({ folder })
+    const second = createTestSqlite({ folder })
+    sqlites.push(first, second)
+
+    const [a, b] = await Promise.all([openVaultDatabase(first), openVaultDatabase(second)])
+
+    expect(await userVersion(a)).toBe(1)
+    expect(await schemaOf(b)).toEqual(await freshSchema())
+  })
+
+  it('may apply version 1 again over itself', async () => {
+    const db = await openVaultDatabase(sqlite())
+    const statements = VAULT_MIGRATIONS[0]?.sql ?? []
+
+    await db.transaction([statements].flat().map((sql) => ({ sql })))
+
+    expect(await schemaOf(db)).toEqual(await freshSchema())
   })
 })
 

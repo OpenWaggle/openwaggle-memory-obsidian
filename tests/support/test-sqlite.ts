@@ -56,6 +56,9 @@ function handleOf(name: string, db: Database) {
       const versionNow = () =>
         Number(Reflect.get(database.query('PRAGMA user_version').get() as object, 'user_version'))
       let currentVersion = versionNow()
+      // The Host reads the version before it takes the write lock, so another process may apply
+      // the same version in between.
+      await new Promise((resolve) => setTimeout(resolve, 0))
       const appliedVersions: number[] = []
       for (const migration of migrations.toSorted((left, right) => left.version - right.version)) {
         if (migration.version <= currentVersion) continue
@@ -76,11 +79,25 @@ function handleOf(name: string, db: Database) {
   return handle
 }
 
-/** One Host's databases: each name opens one file, shared by every handle opened on it. */
-export function createTestSqlite(): ExtensionSqliteSdk & { readonly closeAll: () => void } {
+/**
+ * One Host's databases: each name opens one in-memory database, shared by every handle opened on
+ * it. With `folder`, each name is a file there and each `open` its own connection, as in another
+ * OpenWaggle process.
+ */
+export function createTestSqlite(options: { readonly folder?: string } = {}): ExtensionSqliteSdk & {
+  readonly closeAll: () => void
+  readonly fileOf: (name: string) => string
+} {
   const files = new Map<string, Database>()
+  const connections: Database[] = []
+  const fileOf = (name: string) => `${options.folder ?? ''}/${name}.sqlite`
   return {
     open: async (name) => {
+      if (options.folder !== undefined) {
+        const connection = new Database(fileOf(name))
+        connections.push(connection)
+        return handleOf(name, connection)
+      }
       let db = files.get(name)
       if (db === undefined) {
         db = new Database(':memory:')
@@ -88,8 +105,9 @@ export function createTestSqlite(): ExtensionSqliteSdk & { readonly closeAll: ()
       }
       return handleOf(name, db)
     },
+    fileOf,
     closeAll: () => {
-      for (const db of files.values()) db.close()
+      for (const db of [...files.values(), ...connections.splice(0)]) db.close()
       files.clear()
     },
   }
