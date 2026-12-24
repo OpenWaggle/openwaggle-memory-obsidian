@@ -69,7 +69,7 @@ the folder, so after an edit, build again and click **Refresh**.
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `openwaggle` | `always` | The page loads in full at the start of every Session. Pin and Unpin in Settings set and clear it, changing only this line. |
+| `openwaggle` | `always` | The page loads at the start of every Session, up to OpenWaggle's limit for a note (its first 4,000 characters). Pin and Unpin in Settings set and clear it, changing only this line. |
 | `openwaggle` | `never` | The page is never read, searched or loaded. |
 
 Any other value, or no `openwaggle` key, leaves the page to search.

@@ -119,7 +119,7 @@ export function byExpiry(
   return notes.filter((held) => isExpired(held.note, now) === expired)
 }
 
-/** The whole notes: a user page's details are its text, read from the index (`page-details.ts`). */
+/** The whole notes: a user page's details are the start of its text, from the index (`page-details.ts`). */
 export async function withPageText(
   notes: readonly VaultNote[],
   bodiesOf: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>,

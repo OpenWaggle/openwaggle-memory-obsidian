@@ -20,6 +20,12 @@ import { foldPath } from '../shared/layout.ts'
 /** Pages written per transaction, so a first index of a large vault is not one huge call. */
 const PAGES_PER_TRANSACTION = 100
 const ROOT_KEY = 'root'
+/**
+ * How much of a user page's text a note carries as its details. OpenWaggle keeps the first 4,000
+ * characters of a note's details and marks the note shortened, so a little more than that keeps
+ * the mark right after heading markers are removed (`page-details.ts`).
+ */
+export const BODY_READ_CHARACTERS = 5_000
 
 /** `page`, read; `never`, marked `openwaggle: never`; `skipped`, too large or not readable. */
 export type IndexedPageKind = 'page' | 'never' | 'skipped'
@@ -235,13 +241,17 @@ export class VaultIndex {
     return rows.map(pageOfRow)
   }
 
-  /** The text of the pages at `paths` as last read, by path. */
+  /**
+   * The start of the text of the pages at `paths` as last read, by path: at most
+   * `BODY_READ_CHARACTERS`, read so by SQLite, so a list of many long pages stays small.
+   */
   async bodiesOf(paths: readonly string[]) {
     const bodies = new Map<string, string>()
     for (const batch of chunks(paths, PAGES_PER_TRANSACTION)) {
       const rows = await this.db.query<TextRow>(
-        `SELECT path, body FROM pages WHERE path IN (${batch.map(() => '?').join(', ')})`,
-        batch,
+        `SELECT path, substr(body, 1, ?) AS body FROM pages
+          WHERE path IN (${batch.map(() => '?').join(', ')})`,
+        [BODY_READ_CHARACTERS, ...batch],
       )
       for (const row of rows) bodies.set(row.path, row.body)
     }

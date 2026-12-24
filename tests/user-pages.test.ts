@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { chmod, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { BODY_READ_CHARACTERS } from '../main/vault-index.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
 const OWNER_READ_WRITE = 0o600
@@ -92,6 +93,17 @@ describe('the provider reads every page of the vault (decision 24)', () => {
     expect(always.map((note) => [note.id, note.details])).toEqual([
       ['Me.md', 'I live in Lisbon.\nI prefer tea.'],
     ])
+  })
+
+  it('reads at most the start of a long page as its details, for a list of every page', async () => {
+    const vault = await vaultWith()
+    await vault.write('Long.md', `Start.\n${'Lots of text. '.repeat(5_000)}`)
+
+    const [note] = await vault.list()
+
+    expect(note?.details?.startsWith('Start.\n')).toBe(true)
+    expect(note?.details?.length).toBeLessThanOrEqual(BODY_READ_CHARACTERS)
+    expect(note?.details?.length).toBeGreaterThan(4_000)
   })
 
   it('follows no link out of the vault, so a page outside it is never read', async () => {
