@@ -4,8 +4,6 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { rewriteUserPage } from '../main/page-backup.ts'
 import { PagePinError } from '../shared/page-file.ts'
-import { VAULT_DATABASE, VAULT_MIGRATIONS } from '../shared/database.ts'
-import { createTestSqlite } from './support/test-sqlite.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
 const READ_ONLY = 0o444
@@ -278,52 +276,5 @@ describe('a page the pin cannot write', () => {
 
     expect(await vault.read('Travel.md')).toBe('Window seat.\n')
     expect(await backups(vault)).toEqual([])
-  })
-})
-
-describe('a backup kept before backups had a vault (migration 2)', () => {
-  it('belongs to the vault the index was built from', async () => {
-    const sqlite = createTestSqlite()
-    const db = await sqlite.open(VAULT_DATABASE)
-    await db.migrate(VAULT_MIGRATIONS.filter((migration) => migration.version === 1))
-    await db.run("INSERT INTO meta (key, value) VALUES ('root', '/Users/me/Vault')")
-    await db.run('INSERT INTO page_backup (path, content, written_at, kept) VALUES (?, ?, ?, 0)', [
-      'Travel.md',
-      encoder.encode(ORIGINAL),
-      1,
-    ])
-
-    await db.migrate(VAULT_MIGRATIONS)
-
-    expect(
-      await db.query('SELECT root, path, intended, written_at, kept FROM page_backup'),
-    ).toEqual([
-      { root: '/Users/me/Vault', path: 'Travel.md', intended: null, written_at: 1, kept: 0 },
-    ])
-    sqlite.closeAll()
-  })
-})
-
-describe('the index built before paths were compared in composed form (migration 4)', () => {
-  it('is emptied, so the next operation builds it again, and the backups stay', async () => {
-    const sqlite = createTestSqlite()
-    const db = await sqlite.open(VAULT_DATABASE)
-    await db.migrate(VAULT_MIGRATIONS.filter((migration) => migration.version < 4))
-    await db.run("INSERT INTO meta (key, value) VALUES ('root', '/Users/me/Vault')")
-    await db.run(
-      `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
-        VALUES ('Re\u0301unions/Plan.md', 're\u0301unions/plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
-    )
-    await db.run(
-      'INSERT INTO page_backup (root, path, content, written_at, kept) VALUES (?, ?, ?, ?, 1)',
-      ['/Users/me/Vault', 'Travel.md', encoder.encode(ORIGINAL), 1],
-    )
-
-    await db.migrate(VAULT_MIGRATIONS)
-
-    expect(await db.query('SELECT path FROM pages')).toEqual([])
-    expect(await db.query("SELECT value FROM meta WHERE key = 'root'")).toEqual([])
-    expect(await db.query('SELECT path FROM page_backup')).toEqual([{ path: 'Travel.md' }])
-    sqlite.closeAll()
   })
 })

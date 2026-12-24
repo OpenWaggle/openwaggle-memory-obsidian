@@ -1,7 +1,7 @@
 /** Each project's folder under `Projects/`, claimed once, even by two processes at once. */
 import { afterEach, describe, expect, it } from 'bun:test'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
-import { openVaultDatabase, VAULT_DATABASE, VAULT_MIGRATIONS } from '../shared/database.ts'
+import { openVaultDatabase } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 
 const sqlites: ReturnType<typeof createTestSqlite>[] = []
@@ -55,16 +55,5 @@ describe('project folders', () => {
         ['/work/R\u00e9union', 'R\u00e9union 2'],
       ]),
     )
-  })
-
-  it('keeps the first of two projects that raced to one folder before (migration 5)', async () => {
-    const db = await sqlite().open(VAULT_DATABASE)
-    await db.migrate(VAULT_MIGRATIONS.filter((migration) => migration.version < 5))
-    await db.run("INSERT INTO projects (project_path, folder) VALUES ('/code/app', 'app 2')")
-    await db.run("INSERT INTO projects (project_path, folder) VALUES ('/work/app', 'App 2')")
-
-    await db.migrate(VAULT_MIGRATIONS)
-
-    expect(await projectFolders(db)).toEqual(new Map([['/code/app', 'app 2']]))
   })
 })

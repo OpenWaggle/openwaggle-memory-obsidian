@@ -178,7 +178,8 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
 
 1. On a branch, set the new version in both `package.json` and `openwaggle.extension.json`, and
    add a `## X.Y.Z` section at the top of `CHANGELOG.md`. Users read it, so say what changed for
-   them in plain words.
+   them in plain words. A schema change after 0.1.0 is a new migration in `shared/database.ts`;
+   never edit version 1, which installed databases already have.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.
 3. Tag the merged commit and push the tag (an admin, per step 6):
 

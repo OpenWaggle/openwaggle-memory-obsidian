@@ -51,26 +51,23 @@ function handleOf(name: string, db: Database) {
         statements.map((statement) => run(statement.sql, statement.params)),
       )(),
     migrate: async (migrations) => {
+      // As OpenWaggle's Host does: by `PRAGMA user_version`, each version in its own transaction.
       const database = open()
-      database.run('CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY)')
-      const applied = new Set(
-        database
-          .query('SELECT version FROM _migrations')
-          .all()
-          .map((row) => Number(Reflect.get(row as object, 'version'))),
-      )
+      const versionNow = () =>
+        Number(Reflect.get(database.query('PRAGMA user_version').get() as object, 'user_version'))
+      let currentVersion = versionNow()
       const appliedVersions: number[] = []
       for (const migration of migrations.toSorted((left, right) => left.version - right.version)) {
-        if (applied.has(migration.version)) continue
+        if (migration.version <= currentVersion) continue
         database.transaction(() => {
           const sql = typeof migration.sql === 'string' ? [migration.sql] : migration.sql
           for (const statement of sql) database.run(statement)
-          database.run('INSERT INTO _migrations (version) VALUES (?)', [migration.version])
+          database.run(`PRAGMA user_version = ${String(migration.version)}`)
         })()
+        currentVersion = migration.version
         appliedVersions.push(migration.version)
       }
-      const versions = [...applied, ...appliedVersions]
-      return { currentVersion: Math.max(0, ...versions), appliedVersions }
+      return { currentVersion, appliedVersions }
     },
     close: async () => {
       closed = true

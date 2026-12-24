@@ -35,22 +35,20 @@ function handle(name, db) {
       }
     },
     migrate: async (migrations) => {
-      db.exec('CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY)')
-      const applied = new Set(
-        db
-          .prepare('SELECT version FROM _migrations')
-          .all()
-          .map((row) => row.version),
-      )
+      // As OpenWaggle's Host does: by `PRAGMA user_version`.
+      let currentVersion = Number(db.prepare('PRAGMA user_version').get().user_version)
       const appliedVersions = []
-      for (const migration of migrations) {
-        if (applied.has(migration.version)) continue
+      for (const migration of migrations.toSorted((left, right) => left.version - right.version)) {
+        if (migration.version <= currentVersion) continue
         const sql = typeof migration.sql === 'string' ? [migration.sql] : migration.sql
+        db.exec('BEGIN')
         for (const statement of sql) db.exec(statement)
-        db.prepare('INSERT INTO _migrations (version) VALUES (?)').run(migration.version)
+        db.exec(`PRAGMA user_version = ${String(migration.version)}`)
+        db.exec('COMMIT')
+        currentVersion = migration.version
         appliedVersions.push(migration.version)
       }
-      return { currentVersion: Math.max(0, ...applied, ...appliedVersions), appliedVersions }
+      return { currentVersion, appliedVersions }
     },
     close: async () => undefined,
   }
