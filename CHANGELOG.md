@@ -45,6 +45,8 @@ conversation.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
   could run in Obsidian. Leave the `OpenWaggle/` folder out of those plugins.
 - Times on the agent's pages are kept to the minute, without a time zone.
+- A pin can overwrite an edit to the same page saved within milliseconds of it, and a page emptied
+  within 10 seconds of a failed pin can get its earlier text back.
 - On a file system without hard links, a new page can briefly appear empty, or stay cut short
   after a crash.
 - See the README for the full list.

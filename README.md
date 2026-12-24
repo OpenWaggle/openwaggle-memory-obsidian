@@ -205,6 +205,16 @@ asks you before the agent saves a note.
   order is meaningful (the model card's FAQ says so). A floor would need measuring on real vaults.
 - **Times are kept to the minute, without a time zone,** so a vault synced across time zones reads
   them shifted.
+- **A pin can still overwrite an edit made in the same instant.** Pinning one of your pages
+  rewrites it in place. The pin checks the page's size and modification time again just before it
+  writes, and refuses if they changed, but an edit saved between that check and the write (a few
+  milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync tool's history, are
+  the way back.
+- **A page emptied within 10 seconds of a failed pin can get its old text back.** When a pin's
+  write fails partway, the page's earlier text is put back the next time the vault is used, if the
+  page is empty or holds the start of what the pin or the put-back was writing, and was last
+  changed within 10 seconds of the pin. If you emptied the page, or cut it to such a start, in
+  those seconds, your change is undone.
 - **On a file system without hard links, a new page can briefly appear empty.** Some network
   drives and FAT-formatted disks can't link a finished temporary file into place, so the agent's
   new page is created at its name and then written. Obsidian or a sync tool may see it empty for a
