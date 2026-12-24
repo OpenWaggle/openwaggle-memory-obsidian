@@ -475,16 +475,20 @@ describe("0.1.0's version 1", () => {
     expect(hash).toBe('b62103ab27f2a8bf708ac23955f9d3352562a2cd674531802243a19dfcdf65fc')
   })
 
-  it('keeps its mark when the index is emptied for another vault', async () => {
+  it('is reopened as a release database after meta is emptied and the index moves vault', async () => {
     const created = sqlite()
     const db = await openVaultDatabase(created)
     await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
     const index = new VaultIndex(db)
-
     expect(await index.useRoot('/Users/me/Vault')).toBe(true)
+    const header = { version: await userVersion(db), mark: await applicationId(db) }
+
+    // What a later change to the index might do: empty meta, then let useRoot write it again.
+    await db.run('DELETE FROM meta')
     expect(await index.useRoot('/Users/me/Other vault')).toBe(true)
 
-    expect(await applicationId(db)).toBe(VAULT_APPLICATION_ID)
+    expect({ version: await userVersion(db), mark: await applicationId(db) }).toEqual(header)
+    expect(header).toEqual({ version: 1, mark: VAULT_APPLICATION_ID })
     const again = await openVaultDatabase(created)
     // Opened as a release's database, not built again: the settings and the index's vault stay.
     expect(await again.query('SELECT value FROM settings')).toEqual([{ value: '/Users/me/Vault' }])
