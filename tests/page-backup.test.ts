@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmod, realpath, stat, utimes } from 'node:fs/promises'
+import { chmod, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { VAULT_DATABASE, VAULT_MIGRATIONS } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
@@ -161,6 +162,22 @@ describe('a backup left by a pin that could not finish (decision 24)', () => {
     expect(await vault.read('Travel.md')).toBe(ORIGINAL)
     expect(await vault.exists('Gone.md')).toBe(false)
     expect(await backups(vault)).toEqual([])
+  })
+})
+
+describe('a backup that cannot be settled', () => {
+  it('is kept, and never blocks writes, when its page became a link', async () => {
+    const vault = await vaultWith()
+    await writeFile(join(vault.folder, 'Outside.md'), 'Outside the vault')
+    await symlink(join(vault.folder, 'Outside.md'), vault.file('Link.md'))
+    await leaveBackup(vault, 'Link.md', { writtenAt: Date.now() - MINUTE_MS })
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.save(writeNote({ id: 'n_2', text: 'Prefers coffee' }))
+
+    expect((await vault.list()).map((note) => note.id).toSorted()).toEqual(['n_1', 'n_2'])
+    expect(await backups(vault)).toEqual([{ path: 'Link.md', kept: 1 }])
+    expect(await readFile(join(vault.folder, 'Outside.md'), 'utf8')).toBe('Outside the vault')
   })
 })
 

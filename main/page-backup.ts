@@ -49,6 +49,8 @@ export type SettledBackup = {
    */
   readonly outcome: 'restored' | 'matched' | 'written' | 'gone' | 'kept'
   readonly path: string
+  /** Why the backup could not be settled, when it is kept for that reason. */
+  readonly error?: string
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array) {
@@ -123,7 +125,22 @@ export async function settlePageBackups(db: ExtensionSqliteDatabase, root: strin
     [root, now - IN_FLIGHT_MS],
   )
   const settled: SettledBackup[] = []
-  for (const row of rows) settled.push(await settleOne(db, root, row))
+  for (const row of rows) {
+    try {
+      settled.push(await settleOne(db, root, row))
+    } catch (error) {
+      // The page became a link or a folder, its folder leads out of the vault, or it cannot be
+      // read: the backup is kept and stops nothing, so one page never blocks every write.
+      await db
+        .run('UPDATE page_backup SET kept = 1 WHERE root = ? AND path = ?', [root, row.path])
+        .catch(() => undefined)
+      settled.push({
+        outcome: 'kept',
+        path: row.path,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
   return settled
 }
 
