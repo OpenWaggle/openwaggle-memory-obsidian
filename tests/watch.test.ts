@@ -89,6 +89,23 @@ describe('watching the vault (decision 24)', () => {
     expect(notified()).toBe(0)
   })
 
+  it("reports the agent's folder under a left-out folder, and nothing else of that folder", async () => {
+    const { vault, watcher, notified } = await watchedVault()
+    await vault.settings({ agentFolder: 'AI/OpenWaggle', excludedFolders: ['AI'] })
+    await vault.list()
+
+    watcher.emit('AI/Secret diary.md')
+    watcher.emit('AI/Journal')
+    watcher.emit('AI/Journal/Day.md')
+    await wait(DEBOUNCED_MS)
+    expect(notified()).toBe(0)
+
+    // The agent's folder moved away, or back.
+    watcher.emit('AI/OpenWaggle')
+    await waitFor(() => notified() > 0, 2000)
+    expect(notified()).toBe(1)
+  })
+
   it('skips the walk while the watcher sees nothing change, and walks again when it does', async () => {
     const { vault, watcher } = await watchedVault()
     expect(await vault.list()).toEqual([])

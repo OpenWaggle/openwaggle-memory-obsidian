@@ -118,6 +118,12 @@ export function arePagesLeftOut(layout: VaultLayout, folder: string) {
   return inLeftOutFolder(layout, folder)
 }
 
+/** Whether the walk leaves out the folder at `folder`, or one it lies in. */
+export function isFolderOnPathLeftOut(layout: VaultLayout, folder: string) {
+  const parts = folder.split('/')
+  return parts.some((_part, index) => isFolderLeftOut(layout, parts.slice(0, index + 1).join('/')))
+}
+
 /** Whether a page at `path` lies in a folder the walk leaves out, or among its pages. */
 export function isPageLeftOut(layout: VaultLayout, path: string) {
   const parts = path.split('/')

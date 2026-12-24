@@ -14,7 +14,13 @@
 import { watch as nodeWatch } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import path from 'node:path'
-import { foldPath, isHiddenName, isPageLeftOut, type VaultLayout } from '../shared/layout.ts'
+import {
+  foldPath,
+  isFolderOnPathLeftOut,
+  isHiddenName,
+  isPageLeftOut,
+  type VaultLayout,
+} from '../shared/layout.ts'
 
 /** How long a burst of changes is gathered before OpenWaggle is told once. */
 const DEBOUNCE_MS = 400
@@ -67,9 +73,13 @@ interface OwnEntry {
   readonly stamp?: OwnWrite['stamp']
 }
 
-function isPageOrFolder(name: string) {
+function isPageFile(name: string) {
   const dot = name.lastIndexOf('.')
-  return dot <= 0 || name.slice(dot).toLowerCase() === '.md'
+  return dot > 0 && name.slice(dot).toLowerCase() === '.md'
+}
+
+function isPageOrFolder(name: string) {
+  return name.lastIndexOf('.') <= 0 || isPageFile(name)
 }
 
 /** Whether the page still has the stamp the provider's own write left. */
@@ -101,7 +111,9 @@ export function createVaultWatcher(input: {
     const pagePath = relativePath.replaceAll('\\', '/')
     const name = pagePath.slice(pagePath.lastIndexOf('/') + 1)
     if (pagePath.split('/').some(isHiddenName) || !isPageOrFolder(name)) return undefined
-    if (layout !== null && isPageLeftOut(layout, pagePath)) return undefined
+    // A name without `.md` is a folder: the agent's own, under a left-out folder, is still watched.
+    const leftOut = isPageFile(name) ? isPageLeftOut : isFolderOnPathLeftOut
+    if (layout !== null && leftOut(layout, pagePath)) return undefined
     return pagePath
   }
 
