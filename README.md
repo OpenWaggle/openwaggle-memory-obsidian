@@ -74,6 +74,11 @@ the folder, so after an edit, build again and click **Refresh**.
 
 Any other value, or no `openwaggle` key, leaves the page to search.
 
+Pin and Unpin change only the `openwaggle` line: other keys, comments, quoting, line endings and a
+leading byte order mark stay as they are. When the front matter can't be changed one line at a time
+(a flow mapping such as `{title: x}`, or `openwaggle: [always]`), or the page isn't UTF-8, they
+refuse and say why, and the page stays as it was. Change it in Obsidian instead.
+
 ### On the agent's pages
 
 The agent's pages read as the note in Obsidian. The note is the page's first line, and its details

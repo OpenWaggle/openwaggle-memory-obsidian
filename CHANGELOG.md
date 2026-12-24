@@ -11,8 +11,10 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
   and, once OpenWaggle's local model is ready, by its meaning, in any language. A result shows the
   page's title and the part of the page that matched.
 - **Pinned pages load at the start of every Session.** Click **Pin** on a page in Settings >
-  Memory, or add `openwaggle: always` to its front matter. **Unpin** removes that one line and
-  changes nothing else on the page.
+  Memory, or add `openwaggle: always` to its front matter. **Pin** adds that one line and
+  **Unpin** removes it, changing nothing else on the page. When a page's front matter is written
+  in a form that can't be changed one line at a time, such as `{title: x}`, they say so and leave
+  the page alone.
 - **The agent writes only its own pages,** in an `OpenWaggle/` folder at the top of the vault. Each
   page is named after the note it holds and opens in Obsidian as that note, with its details below
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages

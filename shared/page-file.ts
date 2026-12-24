@@ -23,7 +23,7 @@ import {
   readAgentPage,
   readEarlierAgentPage,
 } from './agent-page.ts'
-import { editFrontmatter } from './frontmatter-edit.ts'
+import { spliceFrontmatter } from './frontmatter-edit.ts'
 import { ALWAYS, LOAD_PROPERTY, NEVER, pinEdit } from './page-pin.ts'
 import { frontmatterValue } from './yaml-header.ts'
 
@@ -161,9 +161,11 @@ function headerProperties(yaml: string) {
 }
 
 /**
- * A page pinned or unpinned: only its `openwaggle` property changes, written with the page's own
- * line break. A page with no header gets one; a header left empty by unpinning goes. A header that
- * is not properties throws `PagePinError` with the reason.
+ * A page pinned or unpinned: only its `openwaggle` line changes, written with the page's own line
+ * break, and every other byte stays. A page with no header gets one; a header left empty by
+ * unpinning goes, and one left with only comments stays. A header that is not properties, or
+ * whose pin cannot be changed without rewriting the header (a flow mapping such as `{title: x}`,
+ * or `openwaggle: [always]`), throws `PagePinError` with the reason.
  */
 export function withPagePin(content: string, pinned: boolean) {
   if (!pinned && !pagePinnedNow(content)) return content
@@ -179,9 +181,14 @@ export function withPagePin(content: string, pinned: boolean) {
   if (header.yaml.trim() === '') {
     return `${header.open}${pinLine}${header.close}${header.rest}`
   }
-  const keys = Object.keys(headerProperties(header.yaml))
-  if (!pinned && keys.length === 1 && keys[0] === LOAD_PROPERTY) return header.rest
-  const yaml = editFrontmatter(header.yaml, [pinEdit(pinned)])
+  headerProperties(header.yaml)
+  const yaml = spliceFrontmatter(header.yaml, [pinEdit(pinned)])
+  if (yaml === null) {
+    throw new PagePinError(
+      `Its header is written in a form the pin cannot change without rewriting it, such as {…} or a list; change "${LOAD_PROPERTY}" in Obsidian instead.`,
+    )
+  }
+  if (!pinned && yaml.trim() === '') return header.rest
   const ending = yaml === '' || yaml.endsWith('\n') ? '' : newline
   return `${header.open}${yaml}${ending}${header.close}${header.rest}`
 }

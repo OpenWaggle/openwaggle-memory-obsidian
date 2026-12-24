@@ -2,8 +2,9 @@
  * Changes a few keys of a note's YAML frontmatter and leaves the rest of the text as it was
  * (OKF 0.3 §4): keys Comb does not know, comments, quoting and folding stay byte for byte, and a
  * value Comb sets to what it already holds is not rewritten. Comb splices the changed values into
- * the source text; where that cannot be done safely (a flow mapping, a value of another shape) it
- * re-serialises the frontmatter through the `yaml` document, which still keeps every key.
+ * the source text; where that cannot be done safely (a flow mapping, a value of another shape)
+ * `editFrontmatter` re-serialises the frontmatter through the `yaml` document, which still keeps
+ * every key, and `spliceFrontmatter` answers null so the caller can refuse instead.
  */
 import { type Document, isMap, isNode, isScalar, parseDocument, stringify } from 'yaml'
 
@@ -128,7 +129,10 @@ function applySplices(text: string, splices: readonly Splice[]) {
 
 function holdsEdits(yamlText: string, edits: readonly FrontmatterEdit[]) {
   const document = parseDocument(yamlText)
-  if (document.errors.length > 0 || !isMap(document.contents)) return false
+  if (document.errors.length > 0) return false
+  // Removing the last key leaves no mapping, or only comments: every removal held.
+  if (document.contents === null) return edits.every((edit) => edit.value === undefined)
+  if (!isMap(document.contents)) return false
   return edits.every((edit) => {
     const value: unknown = document.getIn(edit.path)
     if (edit.value === undefined) return !document.hasIn(edit.path)
@@ -147,15 +151,26 @@ function reserialized(document: Document, edits: readonly FrontmatterEdit[]) {
   return document.toString({ lineWidth: 0 })
 }
 
-/** `yamlText` with `edits` made; `yamlText` must parse as a mapping. */
-export function editFrontmatter(yamlText: string, edits: readonly FrontmatterEdit[]) {
+/**
+ * `yamlText` with `edits` spliced into the text and every other byte kept; null when that cannot
+ * be done (a flow mapping, a value of another shape). `yamlText` must parse as a mapping.
+ */
+export function spliceFrontmatter(yamlText: string, edits: readonly FrontmatterEdit[]) {
   const document = parseDocument(yamlText)
   const splices: Splice[] = []
   for (const edit of edits) {
     const splice = spliceFor(yamlText, document, edit)
-    if (splice === NOT_SPLICEABLE) return reserialized(document, edits)
+    if (splice === NOT_SPLICEABLE) return null
     if (splice) splices.push(splice)
   }
   const edited = applySplices(yamlText, splices)
-  return holdsEdits(edited, edits) ? edited : reserialized(parseDocument(yamlText), edits)
+  return holdsEdits(edited, edits) ? edited : null
+}
+
+/**
+ * `yamlText` with `edits` made, spliced when it can be and re-serialised otherwise; `yamlText`
+ * must parse as a mapping.
+ */
+export function editFrontmatter(yamlText: string, edits: readonly FrontmatterEdit[]) {
+  return spliceFrontmatter(yamlText, edits) ?? reserialized(parseDocument(yamlText), edits)
 }

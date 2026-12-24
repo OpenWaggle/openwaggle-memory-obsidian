@@ -120,6 +120,25 @@ describe('pinning a page splices only its openwaggle property (decision 24)', ()
     expect(() => withPagePin(`---\n${yaml}---\nText.`, true)).toThrow(PagePinError)
     expect(() => withPagePin(`---\n${yaml}---\nText.`, true)).toThrow(reason)
   })
+  it.each([
+    ['a flow mapping', '{title: "x", tags: [a, b]}\n', true],
+    ['a flow mapping holding the pin', '{title: "x", openwaggle: always}\n', false],
+    ['a pin that is a list', 'title: x\nopenwaggle: [always]\n', true],
+  ])(
+    'refuses to change the pin of a header that is %s, rather than rewrite it',
+    (_case, yaml, pin) => {
+      const page = `---\n${yaml}---\nText.`
+
+      expect(() => withPagePin(page, pin)).toThrow(PagePinError)
+      expect(() => withPagePin(page, pin)).toThrow('cannot change without rewriting it')
+    },
+  )
+
+  it("keeps a pin-only header's comments when unpinning", () => {
+    const page = '---\n# Mine, keep this\nopenwaggle: always  # pinned\n---\nText.'
+
+    expect(withPagePin(page, false)).toBe('---\n# Mine, keep this\n---\nText.')
+  })
 })
 
 describe('passages', () => {
