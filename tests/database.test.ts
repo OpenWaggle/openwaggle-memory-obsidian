@@ -526,7 +526,7 @@ describe("0.1.0's version 1", () => {
     expect(hash).toBe('d7622ffa0df952f26020a88d5a93c4b375f7cd1cf95c44451ae53cdc3b4c04c7')
   })
 
-  it('is reopened as a release database after meta is emptied and the index moves vault', async () => {
+  it('is reopened as a release database while meta is empty, and after the index moves vault', async () => {
     const created = sqlite()
     const db = await openVaultDatabase(created)
     await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
@@ -534,18 +534,25 @@ describe("0.1.0's version 1", () => {
     expect(await index.useRoot('/Users/me/Vault')).toBe(true)
     const header = { version: await userVersion(db), mark: await applicationId(db) }
 
-    // What a later change to the index might do: empty meta, then let useRoot write it again.
-    await db.run('DELETE FROM meta')
-    expect(await index.useRoot('/Users/me/Other vault')).toBe(true)
-
-    expect({ version: await userVersion(db), mark: await applicationId(db) }).toEqual(header)
+    await db.run(
+      `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+        VALUES ('Plan.md', 'plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+    )
     expect(header).toEqual({ version: 1, mark: VAULT_APPLICATION_ID })
+
+    // What a later change to the index might do: empty meta. The file is reopened so.
+    await db.run('DELETE FROM meta')
     const again = await openVaultDatabase(created)
-    // Opened as a release's database, not built again: the settings and the index's vault stay.
+
+    // Opened as a release's database, not built again: the index and the settings stay.
+    expect({ version: await userVersion(again), mark: await applicationId(again) }).toEqual(header)
+    expect(await again.query('SELECT key FROM meta')).toEqual([])
+    expect(await again.query('SELECT path FROM pages')).toEqual([{ path: 'Plan.md' }])
     expect(await again.query('SELECT value FROM settings')).toEqual([{ value: '/Users/me/Vault' }])
-    expect(await again.query("SELECT value FROM meta WHERE key = 'root'")).toEqual([
-      { value: '/Users/me/Other vault' },
-    ])
+
+    // useRoot fills meta again for another vault, and leaves the header as it was.
+    expect(await new VaultIndex(again).useRoot('/Users/me/Other vault')).toBe(true)
+    expect({ version: await userVersion(again), mark: await applicationId(again) }).toEqual(header)
   })
 })
 
