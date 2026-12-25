@@ -308,7 +308,9 @@ async function prepareSchema(
     } catch (error) {
       // Another process built it again, or a newer release migrated it, first; otherwise the
       // rebuild failed.
-      state = await stateOf(db, newest)
+      state = await stateOf(db, newest).catch((readError: unknown) => {
+        throw new AggregateError([error, readError], messageOf(error))
+      })
       if (state.kind === 'development') throw error
     }
   }

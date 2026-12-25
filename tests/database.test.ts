@@ -353,6 +353,47 @@ describe('building a development database again', () => {
     expect(await dumpOf(await created.open(VAULT_DATABASE))).toEqual(before)
   })
 
+  it("keeps the rebuild's failure when reading the state after it fails too", async () => {
+    const created = sqlite()
+    await developmentDatabase(created)
+    let rebuildFailed = false
+    let readFailed = false
+    const failing = {
+      open: async (name: string) => {
+        const db = await created.open(name)
+        const handle: ExtensionSqliteDatabase = {
+          ...db,
+          transaction: async (statements) => {
+            rebuildFailed = true
+            return db.transaction([...statements, { sql: 'SELECT no_such_function()' }])
+          },
+          get: async <Row>(sql: string, params?: ExtensionSqliteParams) => {
+            // The first read of the state after the rebuild failed fails too.
+            if (rebuildFailed && !readFailed) {
+              readFailed = true
+              throw new Error('disk I/O error')
+            }
+            return db.get<Row>(sql, params)
+          },
+        }
+        return handle
+      },
+    }
+
+    const error = (await openVaultDatabase(failing).catch(
+      (caught: unknown) => caught,
+    )) as AggregateError
+
+    // The first try's failure holds both the rebuild's and the read's.
+    const [first] = error.errors as [AggregateError]
+    expect(first).toBeInstanceOf(AggregateError)
+    expect(first.message).toContain('no_such_function')
+    expect(first.errors.map((each: Error) => each.message)).toEqual([
+      expect.stringContaining('no_such_function'),
+      'disk I/O error',
+    ])
+  })
+
   it('leaves alone a database another process built again since this one looked', async () => {
     const created = sqlite()
     await developmentDatabase(created)
@@ -577,8 +618,14 @@ describe('a newer release that migrates the file while this build opens it', () 
       },
     }
 
-    await expect(openVaultDatabase(racing)).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+    const retried: unknown[] = []
 
+    await expect(
+      openVaultDatabase(racing, undefined, (error) => retried.push(error)),
+    ).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+
+    // The failed rebuild reads the state again and refuses at once, without trying again.
+    expect(retried).toEqual([])
     expect(raced).toBe(true)
     const db = await created.open(VAULT_DATABASE)
     expect(await userVersion(db)).toBe(2)
