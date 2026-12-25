@@ -23,7 +23,7 @@ function bindings(params: ExtensionSqliteParams | undefined): SQLQueryBindings[]
   return [named]
 }
 
-function handleOf(name: string, db: Database) {
+function handleOf(name: string, db: Database, beforeMigrationWrite?: () => Promise<void>) {
   let closed = false
   const open = () => {
     if (closed) throw new Error(`Database ${name} is closed.`)
@@ -57,8 +57,9 @@ function handleOf(name: string, db: Database) {
         Number(Reflect.get(database.query('PRAGMA user_version').get() as object, 'user_version'))
       let currentVersion = versionNow()
       // The Host reads the version before it takes the write lock, so another process may apply
-      // the same version in between.
+      // the same version, or a later one, in between.
       await new Promise((resolve) => setTimeout(resolve, 0))
+      await beforeMigrationWrite?.()
       const appliedVersions: number[] = []
       for (const migration of migrations.toSorted((left, right) => left.version - right.version)) {
         if (migration.version <= currentVersion) continue
@@ -82,9 +83,15 @@ function handleOf(name: string, db: Database) {
 /**
  * One Host's databases: each name opens one in-memory database, shared by every handle opened on
  * it. With `folder`, each name is a file there and each `open` its own connection, as in another
- * OpenWaggle process.
+ * OpenWaggle process. `beforeMigrationWrite` runs in `migrate`'s gap between reading the version
+ * and writing, where another process may commit.
  */
-export function createTestSqlite(options: { readonly folder?: string } = {}): ExtensionSqliteSdk & {
+export function createTestSqlite(
+  options: {
+    readonly folder?: string
+    readonly beforeMigrationWrite?: () => Promise<void>
+  } = {},
+): ExtensionSqliteSdk & {
   readonly closeAll: () => void
   readonly fileOf: (name: string) => string
 } {
@@ -96,14 +103,14 @@ export function createTestSqlite(options: { readonly folder?: string } = {}): Ex
       if (options.folder !== undefined) {
         const connection = new Database(fileOf(name))
         connections.push(connection)
-        return handleOf(name, connection)
+        return handleOf(name, connection, options.beforeMigrationWrite)
       }
       let db = files.get(name)
       if (db === undefined) {
         db = new Database(':memory:')
         files.set(name, db)
       }
-      return handleOf(name, db)
+      return handleOf(name, db, options.beforeMigrationWrite)
     },
     fileOf,
     closeAll: () => {

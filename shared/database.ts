@@ -37,9 +37,24 @@ export const VAULT_SETTINGS_SECTION_ID = 'obsidian.settings'
 export const VAULT_APPLICATION_ID = 0x4f_57_56_4d
 
 /**
- * The schema of 0.1.0, the first release, as one migration. Every statement may run again: the
- * Host reads the version before it takes the write lock, so two processes opening a new file at
- * once may both apply it.
+ * The first statements of version 1: the migration fails, in its own transaction, when the file
+ * already has a version. A Host may read `user_version` before it takes the write lock, so another
+ * process may commit in between: the same release setting up a new file, or a newer release
+ * migrating it. Without this, version 1 would run over that file and set its version back to 1.
+ * The failure leaves the file as it was; `openVaultDatabase` then reads the state again.
+ */
+const VERSION_1_GUARD: readonly string[] = [
+  `CREATE TEMP TABLE IF NOT EXISTS version_1_guard (
+    version INTEGER NOT NULL,
+    CONSTRAINT another_process_set_up_this_database_first CHECK (version = 0)
+  )`,
+  'INSERT INTO temp.version_1_guard SELECT user_version FROM pragma_user_version',
+  'DROP TABLE temp.version_1_guard',
+]
+
+/**
+ * The schema of 0.1.0, the first release. Its tables are made `IF NOT EXISTS`, so a file left
+ * with tables but no version still takes it.
  */
 const VAULT_SCHEMA: readonly string[] = [
   'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -110,7 +125,7 @@ const VAULT_SCHEMA: readonly string[] = [
  * to a database that has version 1 the usual way.
  */
 export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [
-  { version: 1, name: 'vault index', sql: VAULT_SCHEMA },
+  { version: 1, name: 'vault index', sql: [...VERSION_1_GUARD, ...VAULT_SCHEMA] },
 ]
 
 /** Opening a database a newer version of the extension migrated, which this one leaves alone. */
@@ -277,6 +292,10 @@ async function rebuildDevelopmentDatabase(db: ExtensionSqliteDatabase) {
   ])
 }
 
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
 async function prepareSchema(
   db: ExtensionSqliteDatabase,
   migrations: readonly ExtensionSqliteMigration[],
@@ -295,13 +314,11 @@ async function prepareSchema(
   }
   if (state.kind === 'newer') throw new NewerVaultDatabaseError(state.version)
   const migrated = await db.migrate(migrations)
-  // A newer release may have migrated the file since the state was read: `migrate` then applies
-  // nothing, and this build must not use a schema it does not know.
+  // A newer release may have migrated the file since the state was read. A Host that reads the
+  // version under its write lock then applies nothing, and reports the newer version here; an
+  // older Host applies version 1, whose guard fails it, and the retry reads the state as newer.
+  // Either way this build never uses, or changes, a schema it does not know.
   if (migrated.currentVersion > newest) throw new NewerVaultDatabaseError(migrated.currentVersion)
-}
-
-function messageOf(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**

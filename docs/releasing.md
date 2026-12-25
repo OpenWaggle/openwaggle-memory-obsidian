@@ -186,9 +186,11 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
    `shared/database.ts`, with the next version number. Never edit version 1, which installed
    databases already have, and never change the database's `application_id`
    (`VAULT_APPLICATION_ID`, which version 1 sets): a database with a version but without it is
-   taken for a development build's and built again. An older release refuses a database whose
-   version is above its newest migration, says the extension needs an update, and leaves the
-   database untouched.
+   taken for a development build's and built again. Begin each new migration with a guard like
+   version 1's (`VERSION_1_GUARD`) that fails it unless the file is at the version before it: a
+   Host that reads `user_version` before taking its write lock could otherwise apply it over a
+   file another process has migrated meanwhile. An older release refuses a database whose version
+   is above its newest migration, says the extension needs an update, and changes nothing in it.
 
    A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
    `main/vault-index.ts` instead, which empties the index so it is built again from the vault.

@@ -111,26 +111,36 @@ describe('a new database', () => {
 })
 
 describe('a new file two processes open at once', () => {
-  it('opens in both, each applying version 1 over the other', async () => {
+  it("opens in both: the second's version 1 fails its guard, and its retry opens", async () => {
     const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
     folders.push(folder)
     const first = createTestSqlite({ folder })
     const second = createTestSqlite({ folder })
     sqlites.push(first, second)
+    const retried: string[] = []
+    const heard = (error: unknown) => retried.push((error as Error).message)
 
-    const [a, b] = await Promise.all([openVaultDatabase(first), openVaultDatabase(second)])
+    const [a, b] = await Promise.all([
+      openVaultDatabase(first, undefined, heard),
+      openVaultDatabase(second, undefined, heard),
+    ])
 
     expect(await userVersion(a)).toBe(1)
     expect(await schemaOf(b)).toEqual(await freshSchema())
+    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
   })
 
-  it('may apply version 1 again over itself', async () => {
+  it('refuses version 1 over a file that has a version, leaving it as it was', async () => {
     const db = await openVaultDatabase(sqlite())
-    const statements = VAULT_MIGRATIONS[0]?.sql ?? []
+    await db.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    const before = await dumpOf(db)
+    const statements = [VAULT_MIGRATIONS[0]?.sql ?? []].flat()
 
-    await db.transaction([statements].flat().map((sql) => ({ sql })))
+    await expect(
+      db.transaction([...statements, 'PRAGMA user_version = 1'].map((sql) => ({ sql }))),
+    ).rejects.toThrow('CHECK constraint failed: another_process_set_up_this_database_first')
 
-    expect(await schemaOf(db)).toEqual(await freshSchema())
+    expect(await dumpOf(db)).toEqual(before)
   })
 })
 
@@ -472,7 +482,7 @@ describe("0.1.0's version 1", () => {
     const hash = createHash('sha256').update(JSON.stringify(VAULT_MIGRATIONS[0])).digest('hex')
 
     expect(VAULT_MIGRATIONS[0]?.version).toBe(1)
-    expect(hash).toBe('b62103ab27f2a8bf708ac23955f9d3352562a2cd674531802243a19dfcdf65fc')
+    expect(hash).toBe('d7622ffa0df952f26020a88d5a93c4b375f7cd1cf95c44451ae53cdc3b4c04c7')
   })
 
   it('is reopened as a release database after meta is emptied and the index moves vault', async () => {
@@ -627,5 +637,40 @@ describe('the provider whose database open fails once', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+describe("a newer release that commits in the Host's gap before version 1 is written", () => {
+  it('is refused, and the file stays at its version with its tables', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const newer = createTestSqlite({ folder })
+    let raced = false
+    // An older Host: this build reads version 0, then the newer release migrates the file to 2
+    // before this build's version 1 takes the write lock.
+    const older = createTestSqlite({
+      folder,
+      beforeMigrationWrite: async () => {
+        if (raced) return
+        raced = true
+        const db = await openVaultDatabase(newer, NEXT_MIGRATIONS)
+        await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
+      },
+    })
+    sqlites.push(newer, older)
+    const retried: string[] = []
+
+    const opening = openVaultDatabase(older, undefined, (error) =>
+      retried.push((error as Error).message),
+    )
+
+    await expect(opening).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+    expect(raced).toBe(true)
+    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
+    const db = await newer.open(VAULT_DATABASE)
+    expect(await userVersion(db)).toBe(2)
+    expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
+    // The newer release opens it again as its own.
+    expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
   })
 })
