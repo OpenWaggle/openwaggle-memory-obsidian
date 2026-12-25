@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'bun:test'
+import {
+  agentHolds,
+  isFolderLeftOut,
+  isPageLeftOut,
+  isWithin,
+  scopeHolds,
+  vaultLayout,
+} from '../shared/layout.ts'
+import { pathKey } from '../main/vault-index.ts'
+import { obsidianOpenUrl, vaultNameOf } from '../shared/open-url.ts'
+import {
+  DEFAULT_SETTINGS,
+  movedAgentFolderText,
+  settingsOf,
+  vaultFolder,
+} from '../shared/settings.ts'
+
+const PROJECTS = new Map([['/code/app', 'app']])
+const ALPHA = { kind: 'project', projectPath: '/code/app' } as const
+const PERSONAL = { kind: 'personal' } as const
+
+describe('what the vault walk leaves out (decision 24)', () => {
+  const layout = vaultLayout({ ...DEFAULT_SETTINGS, excludedFolders: ['Private', 'Work/HR'] })
+
+  it.each([
+    ['.obsidian', true],
+    ['.trash', true],
+    ['Notes/.hidden', true],
+    ['Private', true],
+    ['private/Diary', true],
+    ['Work/HR', true],
+    ['Work', false],
+    ['Work/HRM', false],
+    ['OpenWaggle', false],
+  ])('decides whether %s is left out', (folder, leftOut) => {
+    expect(isFolderLeftOut(layout, folder)).toBe(leftOut)
+  })
+
+  it('compares folders in composed form and without letter case', () => {
+    const accented = vaultLayout({ ...DEFAULT_SETTINGS, excludedFolders: ['R\u00e9unions'] })
+
+    expect(isFolderLeftOut(accented, 'Re\u0301unions')).toBe(true)
+    expect(isFolderLeftOut(accented, 'RE\u0301UNIONS/2026')).toBe(true)
+    expect(isWithin('Proje\u0301t/Plan.md', 'proj\u00e9t')).toBe(true)
+    expect(pathKey('Re\u0301unions/Plan.md')).toBe(pathKey('r\u00e9unions/plan.md'))
+  })
+
+  it('leaves out a page in any left-out folder on its path', () => {
+    expect(isPageLeftOut(layout, 'Private/2026/Diary.md')).toBe(true)
+    expect(isPageLeftOut(layout, 'Work/Plan.md')).toBe(false)
+  })
+
+  it("ignores a left-out folder inside the agent's folder, and keeps one that holds it", () => {
+    const overlapping = vaultLayout({
+      ...DEFAULT_SETTINGS,
+      agentFolder: 'AI/OpenWaggle',
+      excludedFolders: ['AI', 'AI/OpenWaggle/Old', 'AI/OpenWaggle', 'Diary'],
+    })
+
+    expect(overlapping.excludedFolders).toEqual(['AI', 'Diary'])
+    // The walk crosses AI on the way to the agent's folder, reading none of AI's own pages.
+    expect(isFolderLeftOut(overlapping, 'AI')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/OpenWaggle')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/OpenWaggle/Old')).toBe(false)
+    expect(isFolderLeftOut(overlapping, 'AI/Journal')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/Secret diary.md')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/Journal/Day.md')).toBe(true)
+    expect(isPageLeftOut(overlapping, 'AI/OpenWaggle/Prefers tea.md')).toBe(false)
+    expect(isPageLeftOut(overlapping, 'AI/OpenWaggle/Old/Plan.md')).toBe(false)
+  })
+})
+
+describe('which set of notes holds a page (decision 24)', () => {
+  const layout = vaultLayout(DEFAULT_SETTINGS, PROJECTS)
+
+  it('keeps project folders out of Personal notes, and each project to its own folder', () => {
+    expect(scopeHolds(layout, PERSONAL, 'Travel.md')).toBe(true)
+    expect(scopeHolds(layout, PERSONAL, 'OpenWaggle/Prefers tea.md')).toBe(true)
+    expect(scopeHolds(layout, PERSONAL, 'OpenWaggle/Projects/app/Build.md')).toBe(false)
+    expect(scopeHolds(layout, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(true)
+    expect(scopeHolds(layout, ALPHA, 'OpenWaggle/Projects/other/Build.md')).toBe(false)
+    expect(scopeHolds(layout, { kind: 'project', projectPath: '/unknown' }, 'Travel.md')).toBe(
+      false,
+    )
+  })
+
+  it('keeps every Projects folder used before out of Personal notes, and with its projects', () => {
+    const moved = vaultLayout({ ...DEFAULT_SETTINGS, agentFolder: 'Memory' }, PROJECTS, [
+      'OpenWaggle/Projects',
+    ])
+
+    expect(scopeHolds(moved, PERSONAL, 'OpenWaggle/Projects/app/Build.md')).toBe(false)
+    expect(scopeHolds(moved, PERSONAL, 'Memory/Projects/app/Build.md')).toBe(false)
+    expect(scopeHolds(moved, PERSONAL, 'OpenWaggle/Prefers tea.md')).toBe(true)
+    expect(scopeHolds(moved, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(true)
+    expect(scopeHolds(moved, ALPHA, 'Memory/Projects/app/Build.md')).toBe(true)
+    expect(agentHolds(moved, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(false)
+    expect(moved.projectFolderOf('/code/app')).toBe('Memory/Projects/app')
+  })
+
+  it("warns that pages stay in the agent's old folder when it moves", () => {
+    expect(movedAgentFolderText('OpenWaggle', 'openwaggle')).toBe('')
+    expect(movedAgentFolderText('OpenWaggle', 'Memory')).toContain(
+      'Project notes in OpenWaggle/Projects stay with their projects',
+    )
+  })
+
+  it("counts the agent's mark only inside the set's agent folder", () => {
+    expect(agentHolds(layout, PERSONAL, 'OpenWaggle/Sub/Prefers tea.md')).toBe(true)
+    expect(agentHolds(layout, PERSONAL, 'Inbox/Prefers tea.md')).toBe(false)
+    expect(agentHolds(layout, ALPHA, 'OpenWaggle/Projects/app/Build.md')).toBe(true)
+  })
+})
+
+describe('settings', () => {
+  it.each([
+    ['OpenWaggle', 'OpenWaggle'],
+    ['/AI/Notes/', 'AI/Notes'],
+    ['AI\\Notes', 'AI/Notes'],
+    ['  ', null],
+    ['../Outside', null],
+    ['a/./b', null],
+  ])('reads folder %j as %j', (input, folder) => {
+    expect(vaultFolder(input)).toBe(folder)
+  })
+
+  it('reads anything missing or wrong as the default, and never a hidden agent folder', () => {
+    expect(settingsOf(null)).toEqual(DEFAULT_SETTINGS)
+    expect(
+      settingsOf({ vaultPath: ' /v ', agentFolder: '.hidden', excludedFolders: ['A', 'A/', 7] }),
+    ).toEqual({ vaultPath: '/v', agentFolder: 'OpenWaggle', excludedFolders: ['A'] })
+  })
+})
+
+describe('the link that opens a page in Obsidian', () => {
+  it('names the vault by its folder and the page by its path without .md', () => {
+    expect(obsidianOpenUrl(vaultNameOf('/Users/ana/My Vault/'), 'Trips/Café plan.md')).toBe(
+      'obsidian://open?vault=My%20Vault&file=Trips%2FCaf%C3%A9%20plan',
+    )
+  })
+})

@@ -1,0 +1,422 @@
+/**
+ * The provider's file access to the user's vault (OpenWaggle #622, decision 24), through
+ * `node:fs`, which a `trusted.main` module may use. The vault is the user's folder: it is never
+ * created, and one that is missing, not a folder or unreadable makes the provider unavailable. A
+ * walk reads every Markdown page except in hidden folders (Obsidian's `.obsidian/` and `.trash/`
+ * among them) and folders the user left out, and follows no symbolic link, so nothing outside the
+ * vault is read. Writes and removals touch only regular files reached through real folders inside
+ * the vault; a write goes to a hidden temporary file that is renamed (or linked) into place. On a
+ * file system without hard links (exFAT, FAT, some network and cloud mounts) a new page is made
+ * with an exclusive create instead, which never overwrites a page either.
+ */
+import { randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
+import {
+  link,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import path from 'node:path'
+import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
+import { isPageFile } from '../shared/page-names.ts'
+
+/** File system calls tests replace, to act as a file system without hard links. */
+export const vaultFileSystem = { link }
+
+/** What `link` answers on a file system that has no hard links. */
+const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'])
+
+/** A page larger than this is not read: far above any note, and a sign of an export or a dump. */
+export const VAULT_PAGE_MAX_BYTES = 2 * 1_048_576
+export const BYTE_ORDER_MARK = '\uFEFF'
+/** Files examined at once on a walk. */
+const STAT_CONCURRENCY = 32
+
+/** Why the vault cannot be used: not chosen yet (`needs-setup`) or not there (`unavailable`). */
+export class VaultUnavailableError extends Error {
+  readonly state: 'needs-setup' | 'unavailable'
+  constructor(state: 'needs-setup' | 'unavailable', message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'VaultUnavailableError'
+    this.state = state
+  }
+}
+
+/** A new page's name is taken by a page written since the folder was read. */
+export class PageExistsError extends Error {
+  constructor(pagePath: string) {
+    super(`${pagePath} already exists.`)
+    this.name = 'PageExistsError'
+  }
+}
+
+/** One page a walk found, by its path inside the vault. */
+export interface VaultFileStat {
+  readonly path: string
+  readonly modifiedAt: number
+  readonly createdAt: number
+  readonly size: number
+}
+
+function codeOf(error: unknown) {
+  const code: unknown =
+    typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined
+  return typeof code === 'string' ? code : undefined
+}
+
+export function isNotFound(error: unknown) {
+  const code = codeOf(error)
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** The vault's real path; fails when it is not chosen, not a full path, missing or not a folder. */
+export async function openVaultRoot(folder: string | null) {
+  if (folder === null) {
+    throw new VaultUnavailableError(
+      'needs-setup',
+      'Choose your Obsidian vault folder in Settings > Memory.',
+    )
+  }
+  if (!path.isAbsolute(folder)) {
+    throw new VaultUnavailableError(
+      'needs-setup',
+      `The vault folder ${JSON.stringify(folder)} is not a full path.`,
+    )
+  }
+  try {
+    const info = await stat(folder)
+    if (!info.isDirectory()) {
+      throw new VaultUnavailableError('unavailable', `The vault ${folder} is not a folder.`)
+    }
+    await readdir(folder)
+    return await realpath(folder)
+  } catch (error) {
+    if (error instanceof VaultUnavailableError) throw error
+    if (isNotFound(error)) {
+      throw new VaultUnavailableError('unavailable', `The vault folder ${folder} does not exist.`, {
+        cause: error,
+      })
+    }
+    throw new VaultUnavailableError(
+      'unavailable',
+      `The vault ${folder} cannot be read: ${messageOf(error)}`,
+      { cause: error },
+    )
+  }
+}
+
+export function absolutePath(root: string, relative: string) {
+  return relative === '' ? root : path.join(root, ...relative.split('/'))
+}
+
+function joined(folder: string, name: string) {
+  return folder === '' ? name : `${folder}/${name}`
+}
+
+/** The file's creation time where the system keeps one, else its last change. */
+function createdMs(info: Stats) {
+  return info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  run: (item: T) => Promise<R>,
+) {
+  const results: R[] = Array.from({ length: items.length })
+  let next = 0
+  async function worker() {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      const item = items[index]
+      if (item !== undefined) results[index] = await run(item)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker))
+  return results
+}
+
+async function statPage(root: string, pagePath: string) {
+  const info = await lstat(absolutePath(root, pagePath))
+  if (!info.isFile()) return null
+  const found: VaultFileStat = {
+    path: pagePath,
+    modifiedAt: info.mtimeMs,
+    createdAt: createdMs(info),
+    size: info.size,
+  }
+  return found
+}
+
+/** Every page of the vault the layout lets in, by path inside it; links are not followed. */
+export async function walkVault(root: string, layout: VaultLayout, signal?: AbortSignal) {
+  const pages: string[] = []
+  const folders = ['']
+  while (folders.length > 0) {
+    signal?.throwIfAborted()
+    const folder = folders.pop() ?? ''
+    let entries
+    try {
+      entries = await readdir(absolutePath(root, folder), { withFileTypes: true })
+    } catch (error) {
+      // A folder removed during the walk, or one the user cannot read, holds no pages.
+      if (folder !== '' && (isNotFound(error) || codeOf(error) === 'EACCES')) continue
+      throw error
+    }
+    const pagesLeftOut = arePagesLeftOut(layout, folder)
+    for (const entry of entries) {
+      const entryPath = joined(folder, entry.name)
+      if (entry.isDirectory() && !isFolderLeftOut(layout, entryPath)) folders.push(entryPath)
+      if (entry.isFile() && !pagesLeftOut && isPageFile(entry.name)) pages.push(entryPath)
+    }
+  }
+  const stats = await mapWithConcurrency(pages, STAT_CONCURRENCY, (pagePath) =>
+    statPage(root, pagePath).catch((error: unknown) => {
+      if (isNotFound(error)) return null
+      throw error
+    }),
+  )
+  return stats.filter((found): found is VaultFileStat => found !== null)
+}
+
+/** The page's stamp now, or null when it is gone or not a regular file. */
+export async function pageStat(root: string, pagePath: string) {
+  try {
+    return await statPage(root, pagePath)
+  } catch (error) {
+    if (isNotFound(error)) return null
+    throw error
+  }
+}
+
+/** A regular file at `pagePath`, not a link; null when nothing is there. */
+async function regularFile(root: string, pagePath: string) {
+  try {
+    const info = await lstat(absolutePath(root, pagePath))
+    if (!info.isFile()) throw new Error(`${pagePath} is not a regular file in the vault.`)
+    return info
+  } catch (error) {
+    if (isNotFound(error)) return null
+    throw error
+  }
+}
+
+/**
+ * A page's text; null when it is gone or too large to be a page. A leading byte order mark is
+ * left out, since a header is found only at the very start; `rewritePageInPlace` puts it back.
+ */
+export async function readPageFile(root: string, pagePath: string) {
+  const info = await regularFile(root, pagePath)
+  if (info === null || info.size > VAULT_PAGE_MAX_BYTES) return null
+  const text = await readFile(absolutePath(root, pagePath), 'utf8')
+  return text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text
+}
+
+/**
+ * A page's text to rewrite: null when it is gone, and an error when it is too large to read, so a
+ * rewrite never replaces a page it could not read.
+ */
+export async function readPageToRewrite(root: string, pagePath: string) {
+  const info = await regularFile(root, pagePath)
+  if (info === null) return null
+  if (info.size > VAULT_PAGE_MAX_BYTES) {
+    throw new Error(
+      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
+    )
+  }
+  return readPageFile(root, pagePath)
+}
+
+/** Whether `target` is `root` or below it, compared by path segment, so `..notes` is inside. */
+function isInside(root: string, target: string) {
+  const relative = path.relative(root, target)
+  const leaves = relative === '..' || relative.startsWith(`..${path.sep}`)
+  return !leaves && !path.isAbsolute(relative)
+}
+
+async function exists(file: string) {
+  try {
+    await lstat(file)
+    return true
+  } catch (error) {
+    if (isNotFound(error)) return false
+    throw error
+  }
+}
+
+function outside(root: string, folder: string) {
+  return new Error(`${folder} leads outside the vault ${root}.`)
+}
+
+/**
+ * The real folder `folder` names, refused when a link takes it out of the vault. The deepest part
+ * that exists is resolved and checked first, and only then is the rest made, one folder at a time
+ * below it, so a linked folder on the way never gets a folder made outside the vault.
+ */
+async function realFolderInside(root: string, folder: string) {
+  const segments = folder === '' ? [] : folder.split('/')
+  let existing = segments.length
+  while (
+    existing > 0 &&
+    !(await exists(absolutePath(root, segments.slice(0, existing).join('/'))))
+  ) {
+    existing -= 1
+  }
+  let real = await realpath(absolutePath(root, segments.slice(0, existing).join('/')))
+  if (!isInside(root, real)) throw outside(root, folder)
+  for (const segment of segments.slice(existing)) {
+    real = path.join(real, segment)
+    await mkdir(real).catch((error: unknown) => {
+      if (codeOf(error) !== 'EEXIST') throw error
+    })
+  }
+  return real
+}
+
+/** The file names in a folder of the vault, none when it does not exist. */
+export async function folderFileNames(root: string, folder: string) {
+  try {
+    return await readdir(absolutePath(root, folder))
+  } catch (error) {
+    if (isNotFound(error)) return []
+    throw error
+  }
+}
+
+function folderOf(pagePath: string) {
+  const slash = pagePath.lastIndexOf('/')
+  return slash === -1 ? '' : pagePath.slice(0, slash)
+}
+
+function nameOf(pagePath: string) {
+  return pagePath.slice(pagePath.lastIndexOf('/') + 1)
+}
+
+/**
+ * Makes a new page with an exclusive create, for a file system without hard links: fails with
+ * `PageExistsError` when the name is taken, and removes what it made when the write fails.
+ */
+async function createExclusively(target: string, pagePath: string, content: string) {
+  const file = await open(target, 'wx').catch((error: unknown) => {
+    if (codeOf(error) === 'EEXIST') throw new PageExistsError(pagePath)
+    throw error
+  })
+  try {
+    await file.writeFile(content, 'utf8')
+    await file.sync()
+    await file.close()
+  } catch (error) {
+    await file.close().catch(() => undefined)
+    await rm(target, { force: true }).catch(() => undefined)
+    throw error
+  }
+}
+
+/**
+ * Writes a page through a hidden temporary file beside it, then puts it in place: renamed over the
+ * page when `replace`, or linked to a new name, which fails with `PageExistsError` when another
+ * write (from another OpenWaggle process, or the person) took the name first. Where the file
+ * system has no hard links, a new page is created exclusively instead (`createExclusively`).
+ */
+export async function writePageFile(
+  root: string,
+  pagePath: string,
+  content: string,
+  mode: 'create' | 'replace',
+) {
+  const folder = await realFolderInside(root, folderOf(pagePath))
+  const name = nameOf(pagePath)
+  if (mode === 'replace') await regularFile(root, pagePath)
+  const target = path.join(folder, name)
+  const temporary = path.join(folder, `.${name}.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, content, { encoding: 'utf8', flush: true })
+    if (mode === 'replace') {
+      await rename(temporary, target)
+      return
+    }
+    const linked = await vaultFileSystem.link(temporary, target).then(
+      () => true,
+      (error: unknown) => {
+        if (codeOf(error) === 'EEXIST') throw new PageExistsError(pagePath)
+        if (NO_HARD_LINKS.has(codeOf(error) ?? '')) return false
+        throw error
+      },
+    )
+    if (!linked) await createExclusively(target, pagePath, content)
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined)
+  }
+}
+
+/** The page's full path, refused when a link takes its folder out of the vault. */
+async function pageInside(root: string, pagePath: string) {
+  const real = await realpath(absolutePath(root, folderOf(pagePath)))
+  if (!isInside(root, real)) throw outside(root, pagePath)
+  return path.join(real, nameOf(pagePath))
+}
+
+/** The page's bytes now, or null when it is gone. */
+export async function readPageBytes(root: string, pagePath: string) {
+  if ((await regularFile(root, pagePath)) === null) return null
+  return new Uint8Array(await readFile(await pageInside(root, pagePath)))
+}
+
+/**
+ * Rewrites a page in place: the same file, so its mode, owner and creation time stay. A leading
+ * byte order mark the page had is kept. False when the page is gone.
+ */
+export async function rewritePageInPlace(
+  root: string,
+  pagePath: string,
+  content: string,
+  hadByteOrderMark: boolean,
+) {
+  if ((await regularFile(root, pagePath)) === null) return false
+  const file = await pageInside(root, pagePath)
+  const text =
+    hadByteOrderMark && !content.startsWith(BYTE_ORDER_MARK)
+      ? `${BYTE_ORDER_MARK}${content}`
+      : content
+  await writeFile(file, text, { encoding: 'utf8', flush: true })
+  return true
+}
+
+/**
+ * Writes bytes back to a page in place, as `rewritePageInPlace` does, only over a regular file:
+ * false when the page is gone, and an error when a link or a folder took its place.
+ */
+export async function putPageBytes(root: string, pagePath: string, bytes: Uint8Array) {
+  if ((await regularFile(root, pagePath)) === null) return false
+  const file = await pageInside(root, pagePath)
+  await writeFile(file, bytes, { flush: true })
+  return true
+}
+
+/** Removes a page in the vault; false when it was already gone. */
+export async function removePageFile(root: string, pagePath: string) {
+  if ((await regularFile(root, pagePath)) === null) return false
+  const file = await pageInside(root, pagePath)
+  try {
+    await rm(file)
+    return true
+  } catch (error) {
+    if (isNotFound(error)) return false
+    throw error
+  }
+}
+
+export { folderOf, nameOf }

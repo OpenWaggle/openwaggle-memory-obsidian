@@ -1,0 +1,54 @@
+{
+  "name": "@openwaggle/memory-obsidian",
+  "version": "0.1.0",
+  "description": "OpenWaggle Memory provider over your existing Obsidian vault.",
+  "keywords": [
+    "openwaggle-extension",
+    "obsidian",
+    "memory"
+  ],
+  "homepage": "https://github.com/OpenWaggle/openwaggle-memory-obsidian#readme",
+  "bugs": {
+    "url": "https://github.com/OpenWaggle/openwaggle-memory-obsidian/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OpenWaggle/openwaggle-memory-obsidian.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist/main.mjs",
+    "dist/settings.js",
+    "main",
+    "settings",
+    "shared",
+    "openwaggle.extension.json",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "tsc -p .",
+    "lint": "oxlint",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "test": "bun run build && bun test",
+    "smoke": "bun run build && node --no-warnings scripts/smoke-node.mjs",
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test && node --no-warnings scripts/smoke-node.mjs",
+    "prepublishOnly": "bun run check"
+  },
+  "devDependencies": {
+    "@openwaggle/extension-sdk": "^0.4.0",
+    "@types/bun": "^1.5.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "yaml": "^2.9.1"
+  }
+}
