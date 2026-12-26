@@ -18,15 +18,13 @@ import {
 import { indexedPageCounts, openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
 import {
   DEFAULT_AGENT_FOLDER,
+  formSettings,
   movedAgentFolderText,
   readSettings,
   settingsOf,
   type VaultSettings,
-  vaultFolder,
   writeSettings,
 } from '../shared/settings.ts'
-
-const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u
 
 function element<TTag extends keyof HTMLElementTagNameMap>(
   tagName: TTag,
@@ -55,17 +53,6 @@ function countText(counts: { readonly read: number; readonly never: number }) {
   const never =
     counts.never === 0 ? '' : `, ${String(counts.never)} marked openwaggle: never are left out`
   return `${pages}${never}.`
-}
-
-/** The folders a textarea lists, one per line; the lines that are not folders, separately. */
-function foldersOf(text: string) {
-  const lines = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-  const folders = lines.map(vaultFolder).filter((folder): folder is string => folder !== null)
-  const wrong = lines.filter((line) => vaultFolder(line) === null)
-  return { folders, wrong }
 }
 
 export async function mount(context: OpenWaggleExtensionMountContext) {
@@ -135,7 +122,7 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
     field(
       'Folders left out',
       excluded,
-      "One folder of the vault per line. Memory never reads them. If one holds the agent's folder, only the agent's folder inside it is read.",
+      "One folder of the vault per line, or its full path. Memory never reads them. If one holds the agent's folder, only the agent's folder inside it is read. A folder inside the agent's folder can be left out, but not the agent's folder or its Projects folder.",
     ),
     save,
     status,
@@ -181,26 +168,18 @@ export async function mount(context: OpenWaggleExtensionMountContext) {
   }
 
   save.addEventListener('click', () => {
-    const path = vaultPath.value.trim()
-    const { folders, wrong } = foldersOf(excluded.value)
-    const agent = agentFolder.value.trim()
-    if (path !== '' && !ABSOLUTE_PATH.test(path)) {
-      status.textContent =
-        'The vault folder must be a full path, such as /Users/you/Documents/My Vault.'
-      return
-    }
-    if (agent !== '' && vaultFolder(agent) === null) {
-      status.textContent =
-        'The agent’s folder must be a folder inside the vault, such as OpenWaggle.'
-      return
-    }
-    if (wrong.length > 0) {
-      status.textContent = `Not folders inside the vault: ${wrong.join(', ')}.`
+    const form = formSettings({
+      vaultPath: vaultPath.value,
+      agentFolder: agentFolder.value,
+      excludedFolders: excluded.value,
+    })
+    if (!form.ok) {
+      status.textContent = form.problem
       return
     }
     save.disabled = true
     status.textContent = ''
-    void store(settingsOf({ vaultPath: path, agentFolder: agent, excludedFolders: folders }))
+    void store(form.settings)
   })
 
   await load().catch((error: unknown) => {

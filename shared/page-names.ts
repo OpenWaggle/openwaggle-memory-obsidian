@@ -16,11 +16,18 @@ const UNTITLED_STEM = 'Note'
 const UNSAFE_CHARACTERS = /[\\/:*?"<>|#^[\]\p{Cc}\p{Cf}]/gu
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i
 
+/** `text` cut to at most `length` UTF-16 units, never between the two halves of a character. */
+function sliceWhole(text: string, length: number) {
+  const last = text.charCodeAt(length - 1)
+  const splitsPair = last >= 0xd800 && last <= 0xdbff
+  return text.slice(0, splitsPair ? length - 1 : length)
+}
+
 function cut(text: string) {
   if (text.length <= STEM_MAX_LENGTH) return text
   const head = text.slice(0, STEM_MAX_LENGTH + 1)
   const space = head.lastIndexOf(' ')
-  return space >= STEM_MIN_CUT ? head.slice(0, space) : text.slice(0, STEM_MAX_LENGTH)
+  return space >= STEM_MIN_CUT ? head.slice(0, space) : sliceWhole(text, STEM_MAX_LENGTH)
 }
 
 /** The name a page about `text` gets, before `.md`; empty when nothing usable is left. */

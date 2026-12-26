@@ -5,7 +5,8 @@
  * was renamed or moved there; it reads as the agent's note. Every other page reads as a page the
  * user wrote: read-only (`readOnly: true`), its file name as its text, its text without heading
  * markers as its details (`page-details.ts`), and its path inside the vault as its ID. When two
- * pages carry one ID, the first by path keeps it.
+ * pages carry one ID, the first by path keeps it, and the provider changes neither while both do
+ * (`sharedNoteIds`, `vault-store.ts`).
  */
 import type {
   MemoryNoteExpiryFilter,
@@ -39,6 +40,11 @@ function folderOf(pagePath: string) {
   return slash === -1 ? undefined : pagePath.slice(0, slash)
 }
 
+function linkOf(context: NoteContext, page: IndexedPage) {
+  const openUrl = obsidianOpenUrl(context.vaultName, page.path)
+  return openUrl === undefined ? {} : { openUrl }
+}
+
 function userPageNote(page: IndexedPage, context: NoteContext) {
   const folder = folderOf(page.path)
   const title = noteTextAsOneLine(pageTitle(page.path.slice(page.path.lastIndexOf('/') + 1)))
@@ -51,7 +57,7 @@ function userPageNote(page: IndexedPage, context: NoteContext) {
     generatedBy: 'user',
     readOnly: true,
     ...(folder === undefined ? {} : { folder }),
-    openUrl: obsidianOpenUrl(context.vaultName, page.path),
+    ...linkOf(context, page),
   }
   return note
 }
@@ -66,7 +72,7 @@ function agentPageNote(
     ...agent.note,
     load: page.load,
     ...(folder === undefined ? {} : { folder }),
-    openUrl: obsidianOpenUrl(context.vaultName, page.path),
+    ...linkOf(context, page),
   }
   return note
 }
@@ -102,6 +108,32 @@ export function vaultNotes(
     notes.push({ note: userPageNote(page, context), page, owner: 'user' })
   }
   return notes.toSorted(byAge)
+}
+
+/**
+ * The note IDs that more than one agent page of the set carries, retired pages included, with
+ * those pages by path: a copy made in Obsidian or by a sync tool keeps the ID.
+ */
+export function sharedNoteIds(
+  pages: readonly IndexedPage[],
+  context: NoteContext,
+  scope: MemoryProviderScope,
+) {
+  const byId = new Map<string, string[]>()
+  for (const page of pages) {
+    if (page.kind !== 'page' || page.agent === null) continue
+    if (!agentHolds(context.layout, scope, page.path)) continue
+    const { id } = page.agent.note
+    byId.set(id, [...(byId.get(id) ?? []), page.path])
+  }
+  const shared = new Map<string, readonly string[]>()
+  for (const [id, paths] of byId)
+    if (paths.length > 1)
+      shared.set(
+        id,
+        paths.toSorted((a, b) => a.localeCompare(b)),
+      )
+  return shared
 }
 
 export function isExpired(note: MemoryProviderReadNote, now: number) {

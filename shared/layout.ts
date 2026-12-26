@@ -28,8 +28,9 @@ export interface VaultLayout {
   /** Every folder a project's notes may lie in: its folder under each of `projectRoots`. */
   readonly projectFoldersOf: (projectPath: string) => readonly string[]
   /**
-   * Folders the user left out. The walk never enters them, except a left-out folder that holds
-   * the agent's folder, which it crosses on the way there, reading no page of its own.
+   * Folders the user left out, inside the agent's folder too. The walk never enters them, except a
+   * left-out folder that holds the agent's folder, which it crosses on the way there, reading no
+   * page of its own.
    */
   readonly excludedFolders: readonly string[]
 }
@@ -57,9 +58,10 @@ export function projectsRootOf(agentFolder: string) {
 /**
  * The layout the settings, the known project folders (`projectFolders`, project path to the name
  * of its folder under `Projects/`) and the `Projects/` folders used before (`pastProjectRoots`)
- * describe. A left-out folder inside the agent's folder, or the agent's folder itself, is ignored:
- * the agent always reads the pages it writes. One that holds the agent's folder stays left out
- * apart from the path down to it.
+ * describe. The agent's folder, its `Projects/` folder and the folders in that are never left out
+ * (`keptIn`), so the agent always reads its notes; any other folder inside the agent's folder can
+ * be. One that holds the agent's folder stays left out, apart from the agent's folder and the
+ * folders on the way to it.
  */
 export function vaultLayout(
   settings: VaultSettings,
@@ -84,7 +86,7 @@ export function vaultLayout(
       const name = projectFolders.get(projectPath)
       return name === undefined ? [] : projectRoots.map((root) => `${root}/${name}`)
     },
-    excludedFolders: settings.excludedFolders.filter((folder) => !isWithin(folder, agentFolder)),
+    excludedFolders: settings.excludedFolders.filter((folder) => !keptIn(agentFolder, folder)),
   }
   return layout
 }
@@ -94,8 +96,24 @@ export function isHiddenName(name: string) {
   return name.startsWith('.')
 }
 
+/**
+ * Whether `folder` cannot be left out with the agent's folder at `agentFolder`: the agent's folder
+ * itself, its `Projects/` folder, and every folder in that.
+ */
+export function keptIn(agentFolder: string, folder: string) {
+  return folded(folder) === folded(agentFolder) || isWithin(folder, projectsRootOf(agentFolder))
+}
+
+/**
+ * Whether `folder` lies in a left-out folder. One that holds the agent's folder does not count for
+ * the folders inside the agent's folder, which only a left-out folder in there leaves out.
+ */
 function inLeftOutFolder(layout: VaultLayout, folder: string) {
-  return layout.excludedFolders.some((excluded) => isWithin(folder, excluded))
+  const inAgentFolder = isWithin(folder, layout.agentFolder)
+  return layout.excludedFolders.some(
+    (excluded) =>
+      isWithin(folder, excluded) && !(inAgentFolder && isWithin(layout.agentFolder, excluded)),
+  )
 }
 
 /**
@@ -105,16 +123,15 @@ function inLeftOutFolder(layout: VaultLayout, folder: string) {
 export function isFolderLeftOut(layout: VaultLayout, folder: string) {
   const name = folder.slice(folder.lastIndexOf('/') + 1)
   if (isHiddenName(name)) return true
-  if (isWithin(layout.agentFolder, folder) || isWithin(folder, layout.agentFolder)) return false
+  if (isWithin(layout.agentFolder, folder)) return false
   return inLeftOutFolder(layout, folder)
 }
 
 /**
  * Whether the pages right in `folder` are left out: those of a left-out folder, even one the walk
- * crosses on the way to the agent's folder. The agent's folder and every folder in it are read.
+ * crosses on the way to the agent's folder, and those of a left-out folder inside the agent's.
  */
 export function arePagesLeftOut(layout: VaultLayout, folder: string) {
-  if (isWithin(folder, layout.agentFolder)) return false
   return inLeftOutFolder(layout, folder)
 }
 

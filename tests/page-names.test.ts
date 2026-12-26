@@ -22,6 +22,14 @@ describe("the file name of the agent's vault page (OpenWaggle #622, decision 24)
     expect(stem.length).toBeLessThanOrEqual(60)
   })
 
+  it('never cuts a character made of two UTF-16 units in half', () => {
+    const stem = pageFileStem(`${'あ'.repeat(59)}😀${'い'.repeat(10)}`)
+
+    expect(stem).toBe('あ'.repeat(59))
+    expect(encodeURIComponent(stem)).toBeString()
+    expect(pageFileStem(`Emoji ${'x'.repeat(53)}😀 tail`)).toBe(`Emoji ${'x'.repeat(53)}`)
+  })
+
   it('adds a short number when another page has the name, comparing without letter case', () => {
     const existing = new Set(['answers in spanish.md', 'answers in spanish 2.md'])
     const taken = (name: string) => existing.has(name.toLowerCase())

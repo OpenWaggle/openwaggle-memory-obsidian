@@ -4,6 +4,7 @@
  * are kept in the extension's database, where the provider reads them at every operation.
  */
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
+import { foldPath, keptIn, projectsRootOf } from './layout.ts'
 
 export const DEFAULT_AGENT_FOLDER = 'OpenWaggle'
 const SETTINGS_KEY = 'vault'
@@ -38,6 +39,83 @@ export function vaultFolder(input: string) {
   return parts.join('/')
 }
 
+/** A full path: `/…`, a drive letter, or a network share (`\\\\server\\share`). */
+const FULL_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u
+
+function isHidden(folder: string) {
+  return folder.split('/').some((part) => part.startsWith('.'))
+}
+
+function partsOf(text: string) {
+  return text
+    .trim()
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((part) => part !== '')
+}
+
+/**
+ * A line of "Folders left out" as a folder inside the vault: as typed, or a full path into the
+ * vault at `vaultPath` as its path in the vault. Null for anything else, any other full path too.
+ */
+export function excludedFolderOf(line: string, vaultPath: string) {
+  if (!FULL_PATH.test(line.trim())) return vaultFolder(line)
+  if (!FULL_PATH.test(vaultPath.trim())) return null
+  const root = partsOf(vaultPath)
+  const parts = partsOf(line)
+  const inside =
+    parts.length > root.length &&
+    root.every((part, index) => foldPath(part) === foldPath(parts[index] ?? ''))
+  return inside ? vaultFolder(parts.slice(root.length).join('/')) : null
+}
+
+/** What the settings form holds, as typed. */
+export interface SettingsForm {
+  readonly vaultPath: string
+  readonly agentFolder: string
+  /** One folder per line. */
+  readonly excludedFolders: string
+}
+
+/** Why the form's values cannot be saved, or null when they can. */
+function formProblem(form: SettingsForm, agent: string | null, lines: readonly string[]) {
+  const vaultPath = form.vaultPath.trim()
+  if (vaultPath !== '' && !FULL_PATH.test(vaultPath)) {
+    return 'The vault folder must be a full path, such as /Users/you/Documents/My Vault.'
+  }
+  if (form.agentFolder.trim() !== '' && agent === null) {
+    return 'The agent’s folder must be a folder inside the vault, such as OpenWaggle.'
+  }
+  if (agent !== null && isHidden(agent)) {
+    return 'The agent’s folder cannot be hidden (a name starting with “.”): Memory never reads hidden folders, so the agent could not read its notes back.'
+  }
+  const wrong = lines.filter((line) => excludedFolderOf(line, vaultPath) === null)
+  if (wrong.length > 0) return `Not folders inside the vault: ${wrong.join(', ')}.`
+  const agentFolder = agent ?? DEFAULT_AGENT_FOLDER
+  const kept = lines.filter((line) => keptIn(agentFolder, excludedFolderOf(line, vaultPath) ?? ''))
+  if (kept.length > 0) {
+    return `${kept.join(', ')} cannot be left out: the agent keeps its notes in ${agentFolder} and project notes in ${projectsRootOf(agentFolder)}. Leave out other folders inside ${agentFolder} instead.`
+  }
+  return null
+}
+
+/** The settings the form describes, or why they cannot be saved. */
+export function formSettings(form: SettingsForm) {
+  const agent = form.agentFolder.trim() === '' ? null : vaultFolder(form.agentFolder)
+  const lines = form.excludedFolders
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  const problem = formProblem(form, agent, lines)
+  if (problem !== null) return { ok: false, problem } as const
+  const settings = settingsOf({
+    vaultPath: form.vaultPath,
+    agentFolder: agent ?? '',
+    excludedFolders: lines.map((line) => excludedFolderOf(line, form.vaultPath)),
+  })
+  return { ok: true, settings } as const
+}
+
 function textOf(value: unknown) {
   return typeof value === 'string' ? value : undefined
 }
@@ -48,10 +126,7 @@ export function settingsOf(value: unknown) {
   const vaultPath = textOf(Reflect.get(record, 'vaultPath'))?.trim() ?? ''
   const agentFolder = vaultFolder(textOf(Reflect.get(record, 'agentFolder')) ?? '')
   // A hidden folder is never read, so the agent could not read its own pages back.
-  const visibleAgentFolder =
-    agentFolder !== null && !agentFolder.split('/').some((part) => part.startsWith('.'))
-      ? agentFolder
-      : null
+  const visibleAgentFolder = agentFolder !== null && !isHidden(agentFolder) ? agentFolder : null
   const excluded: unknown = Reflect.get(record, 'excludedFolders')
   const excludedFolders = (Array.isArray(excluded) ? excluded : [])
     .map((folder: unknown) => (typeof folder === 'string' ? vaultFolder(folder) : null))

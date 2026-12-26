@@ -8,9 +8,14 @@
  */
 const PAGE_EXTENSION = /\.md$/iu
 
+/** The link, or undefined when a name holds a lone surrogate, which a URL cannot encode. */
 export function obsidianOpenUrl(vaultName: string, pagePath: string) {
   const file = pagePath.replace(PAGE_EXTENSION, '')
-  return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(file)}`
+  try {
+    return `obsidian://open?vault=${encodeURIComponent(vaultName)}&file=${encodeURIComponent(file)}`
+  } catch {
+    return undefined
+  }
 }
 
 /**
