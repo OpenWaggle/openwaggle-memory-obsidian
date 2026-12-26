@@ -6,7 +6,8 @@ which you turn on in **Settings > Memory**.
 
 - Every Markdown page of the vault can be found with `search_notes`. A result is the page's title
   and the passage that matched.
-- Pages marked `openwaggle: always` load at the start of every Session. **Pin** and **Unpin** in
+- Pages marked `openwaggle: always` are listed at the start of every Session: the current OpenWaggle
+  loads their titles, and the agent finds their text with `search_notes`. **Pin** and **Unpin** in
   Settings > Memory set or clear that mark.
 - The agent writes, corrects and removes only its own pages, in an `OpenWaggle/` folder at the top
   of the vault. Your pages are read-only to it.
@@ -71,7 +72,7 @@ the folder, so after an edit, build again and click **Refresh**.
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `openwaggle` | `always` | The page loads at the start of every Session, up to OpenWaggle's limit for a note (its first 4,000 characters). Pin and Unpin in Settings set and clear it, changing only this line. |
+| `openwaggle` | `always` | The page loads at the start of every Session. The current OpenWaggle loads its title only (see [Known limits](#known-limits)). Pin and Unpin in Settings set and clear it, changing only this line. |
 | `openwaggle` | `never` | The page is never read, searched or loaded. |
 
 `never` counts in any letter case and with spaces around it, under the key in any letter case
@@ -233,6 +234,14 @@ asks you before the agent saves a note.
 
 ## Known limits
 
+- **A pinned page loads by its title only.** The provider gives OpenWaggle a pinned page's title and
+  text, but the current OpenWaggle puts only the title at the start of a Session. The agent reads the
+  text when it searches for the page. The agent's own notes load whole, without their details.
+- **OpenWaggle doesn't show why a change was refused.** When the extension refuses a pin, a correction
+  or a removal, it gives the reason and names the pages, but the current OpenWaggle shows only
+  "Nothing changed: Obsidian vault could not …". The reason is in OpenWaggle's log. The usual causes
+  are two pages with one `memory-id`, a page changed a moment ago, and front matter that can't be
+  changed one line at a time.
 - **Two OpenWaggle processes correcting the same agent page at once.** OpenWaggle may run the
   provider both in the app and in its Session Host. Writes are serialized within one process, two
   new pages never overwrite each other (a new page is made only when its name is free), and a pin

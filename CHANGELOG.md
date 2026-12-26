@@ -10,7 +10,8 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
 - **The agent can search your whole vault.** `search_notes` finds any Markdown page by its words
   and, once OpenWaggle's local model is ready, by its meaning, in any language. A result shows the
   page's title and the part of the page that matched.
-- **Pinned pages load at the start of every Session.** Click **Pin** on a page in Settings >
+- **Pinned pages are there at the start of every Session,** by their titles in the current
+  OpenWaggle; the agent finds their text with `search_notes`. Click **Pin** on a page in Settings >
   Memory, or add `openwaggle: always` to its front matter. **Pin** adds that one line and
   **Unpin** removes it, changing nothing else on the page. When a page's front matter is written
   in a form that can't be changed one line at a time, such as `{title: x}`, they say so and leave
@@ -51,6 +52,8 @@ passage that matched, but not from file and folder names.
 
 ### Known limits
 
+- The current OpenWaggle shows that a change was refused, but not the extension's reason, which is
+  in OpenWaggle's log.
 - If the app and its Session Host correct the same agent page within the same few milliseconds,
   the later correction wins. A pin is never undone by the other process.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
