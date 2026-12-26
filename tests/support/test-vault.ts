@@ -45,7 +45,8 @@ export interface TestVaultOptions {
 export async function testVault(options: TestVaultOptions = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'ow-vault-'))
   const vault = path.join(folder, 'My Vault')
-  await mkdir(vault)
+  // Obsidian makes this folder when it first opens a vault.
+  await mkdir(path.join(vault, '.obsidian'), { recursive: true })
   const sqlite = createTestSqlite()
   const db = await openVaultDatabase(sqlite)
   await writeSettings(db, { ...DEFAULT_SETTINGS, vaultPath: vault, ...options.settings })

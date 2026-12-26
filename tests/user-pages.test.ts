@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmod, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { BODY_READ_CHARACTERS } from '../main/vault-index.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
@@ -307,6 +307,33 @@ describe('an unavailable vault', () => {
       'does not exist',
     )
     expect(await stat(missing).catch(() => null)).toBeNull()
+  })
+
+  it('refuses a folder Obsidian never opened, reading and writing nothing in it', async () => {
+    const vault = await vaultWith()
+    const plain = path.join(vault.folder, 'Documents')
+    await mkdir(plain)
+    await writeFile(path.join(plain, 'Travel.md'), 'Window seat.')
+    await vault.settings({ vaultPath: plain })
+
+    const message = `${plain} is not an Obsidian vault: it has no .obsidian folder. Choose the vault's top folder, or open this folder as a vault in Obsidian first.`
+    expect(await vault.provider.getStatus?.()).toEqual({ state: 'unavailable', message })
+    await expect(vault.list()).rejects.toThrow(message)
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(message)
+    expect(await readdir(plain)).toEqual(['Travel.md'])
+
+    await mkdir(path.join(plain, '.obsidian'))
+    expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
+  })
+
+  it('refuses a folder where .obsidian is a file', async () => {
+    const vault = await vaultWith()
+    const plain = path.join(vault.folder, 'Documents')
+    await mkdir(plain)
+    await writeFile(path.join(plain, '.obsidian'), '')
+    await vault.settings({ vaultPath: plain })
+
+    await expect(vault.list()).rejects.toThrow('has no .obsidian folder')
   })
 })
 

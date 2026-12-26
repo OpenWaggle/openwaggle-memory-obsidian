@@ -1,7 +1,8 @@
 /**
  * The provider's file access to the user's vault (OpenWaggle #622, decision 24), through
  * `node:fs`, which a `trusted.main` module may use. The vault is the user's folder: it is never
- * created, and one that is missing, not a folder or unreadable makes the provider unavailable. A
+ * created, and one that is missing, not a folder, unreadable or without Obsidian's own `.obsidian`
+ * folder makes the provider unavailable, so a folder chosen by mistake is neither read nor written. A
  * walk reads every Markdown page except in hidden folders (Obsidian's `.obsidian/` and `.trash/`
  * among them) and folders the user left out, and follows no symbolic link, so nothing outside the
  * vault is read, and a page is read only when its folder really lies inside the vault. Writes and
@@ -35,6 +36,9 @@ export const vaultFileSystem = { link }
 
 /** What `link` answers on a file system that has no hard links. */
 const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'])
+
+/** The folder Obsidian makes in a vault when it first opens it. */
+const OBSIDIAN_FOLDER = '.obsidian'
 
 /** A page larger than this is not read: far above any note, and a sign of an export or a dump. */
 export const VAULT_PAGE_MAX_BYTES = 2 * 1_048_576
@@ -83,7 +87,19 @@ function messageOf(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The vault's real path; fails when it is not chosen, not a full path, missing or not a folder. */
+async function hasObsidianFolder(folder: string) {
+  try {
+    return (await stat(path.join(folder, OBSIDIAN_FOLDER))).isDirectory()
+  } catch (error) {
+    if (isNotFound(error)) return false
+    throw error
+  }
+}
+
+/**
+ * The vault's real path; fails when it is not chosen, not a full path, missing, not a folder or not
+ * a vault Obsidian has opened.
+ */
 export async function openVaultRoot(folder: string | null) {
   if (folder === null) {
     throw new VaultUnavailableError(
@@ -103,6 +119,12 @@ export async function openVaultRoot(folder: string | null) {
       throw new VaultUnavailableError('unavailable', `The vault ${folder} is not a folder.`)
     }
     await readdir(folder)
+    if (!(await hasObsidianFolder(folder))) {
+      throw new VaultUnavailableError(
+        'unavailable',
+        `${folder} is not an Obsidian vault: it has no ${OBSIDIAN_FOLDER} folder. Choose the vault's top folder, or open this folder as a vault in Obsidian first.`,
+      )
+    }
     return await realpath(folder)
   } catch (error) {
     if (error instanceof VaultUnavailableError) throw error

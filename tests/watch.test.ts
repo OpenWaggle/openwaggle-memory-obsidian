@@ -142,6 +142,7 @@ describe('watching the vault (decision 24)', () => {
   it('watches the new vault when the user chooses another one', async () => {
     const { vault, watcher } = await watchedVault()
     await vault.list()
+    await vault.write('Other vault/.obsidian/app.json', '{}')
     await vault.write('Other vault/Travel.md', 'Window seat.')
 
     await vault.settings({ vaultPath: vault.file('Other vault') })
