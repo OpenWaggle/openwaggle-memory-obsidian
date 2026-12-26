@@ -17,6 +17,8 @@ import {
   defineMemoryProvider,
   type ExtensionEmbeddingsSdk,
   type ExtensionSqliteDatabase,
+  type MemoryProviderListNotesRequest,
+  type MemoryProviderListNotesResult,
   type MemoryProviderScope,
   type MemoryProviderSearchResult,
   type MemoryProviderStatus,
@@ -33,6 +35,7 @@ import { createVaultMeaning } from './vault-meaning.ts'
 import {
   byExpiry,
   type NoteContext,
+  sharedNoteIds,
   type VaultNote,
   vaultNotes,
   withPageText,
@@ -44,7 +47,13 @@ import {
   type VaultLogger,
 } from './vault-refresh.ts'
 import { fused, wordSearch } from './vault-search.ts'
-import { deleteAgentNotes, saveAgentNote, setNoteLoad, type StoreContext } from './vault-store.ts'
+import {
+  deleteAgentNotes,
+  refuseShared,
+  saveAgentNote,
+  setNoteLoad,
+  type StoreContext,
+} from './vault-store.ts'
 import {
   createVaultWatcher,
   nodeWatchVault,
@@ -141,9 +150,39 @@ function storeContext(context: VaultContext, scope: MemoryProviderScope) {
     db: context.db,
     agentFolder,
     notes: notesOf(context, scope),
+    shared: sharedNoteIds(context.pages, context.noteContext, scope),
     now: context.now,
   }
   return store
+}
+
+/** Whether any of `held` changed or went since the walk that indexed it. */
+async function anyChanged(root: string, held: readonly VaultNote[]) {
+  const stamps = await Promise.all(
+    held.map((note) => pageStat(root, note.page.path).catch(() => null)),
+  )
+  return stamps.some((stamp, index) => {
+    const page = held[index]?.page
+    return stamp === null || stamp.modifiedAt !== page?.modifiedAt || stamp.size !== page.size
+  })
+}
+
+/** A read whose notes reach the model: its answer and the notes it returns. */
+interface CheckedRead<T> {
+  readonly value: T
+  readonly held: readonly VaultNote[]
+}
+
+async function listNotes(context: VaultContext, request: MemoryProviderListNotesRequest) {
+  // Filtered first, so a list of the pinned pages reads only their text.
+  const held = byExpiry(notesOf(context, request.scope), request.expiry, context.now).filter(
+    (note) => request.load === undefined || (note.note.load ?? 'on-demand') === request.load,
+  )
+  const read: CheckedRead<MemoryProviderListNotesResult> = {
+    value: { notes: await withPageText(held, bodiesOf(context)) },
+    held,
+  }
+  return read
 }
 
 export function createVaultProvider(options: VaultProviderOptions) {
@@ -173,17 +212,33 @@ export function createVaultProvider(options: VaultProviderOptions) {
     return { db, index }
   }
 
+  /** Walks the vault into the index; a change the watcher sees meanwhile needs another walk. */
+  async function walk(vaultIndex: VaultIndex, root: string, layout: VaultLayout) {
+    const started = now()
+    watcher.walking()
+    try {
+      await refreshVaultIndex({ index: vaultIndex, root, layout, logger })
+    } catch (error) {
+      watcher.walked(started, false)
+      throw error
+    }
+    watcher.walked(started)
+  }
+
   /**
    * Brings the index up to date and runs `run` on the vault, giving each project `scopes` names a
-   * folder first. One operation runs at a time. When OpenWaggle gives up on the operation (its
-   * signal aborts), the caller is answered at once, but a walk under way finishes, so the first
-   * index of a large vault is built across operations instead of started again by each; `run`
-   * does not start after the abort.
+   * folder first. One operation runs at a time. The vault is walked unless the watcher saw nothing
+   * change, and always for a write (`fresh`), which then checks each page again right before it
+   * changes it (`vault-store.ts`). When OpenWaggle gives up on the operation (its signal aborts),
+   * the caller is answered at once, but a walk under way finishes, so the first index of a large
+   * vault is built across operations instead of started again by each; `run` does not start
+   * after the abort.
    */
   function inVault<T>(
     scopes: readonly MemoryProviderScope[],
     signal: AbortSignal | undefined,
     run: (context: VaultContext) => Promise<T>,
+    fresh = false,
   ) {
     const work = exclusive(async () => {
       signal?.throwIfAborted()
@@ -211,17 +266,8 @@ export function createVaultProvider(options: VaultProviderOptions) {
       const layout = vaultLayout(settings, projects, roots)
       watcher.ensure(root, layout)
       const walkKey = JSON.stringify([root, settings])
-      const started = now()
-      if (emptied || walkKey !== walkedWith || watcher.needsWalk(started)) {
-        // Changes seen while the walk runs, as on a vault's long first walk, need another walk.
-        watcher.walking()
-        try {
-          await refreshVaultIndex({ index: opened.index, root, layout, logger })
-        } catch (error) {
-          watcher.walked(started, false)
-          throw error
-        }
-        watcher.walked(started)
+      if (fresh || emptied || walkKey !== walkedWith || watcher.needsWalk(now())) {
+        await walk(opened.index, root, layout)
         walkedWith = walkKey
       }
       if (restored.length > 0) {
@@ -264,6 +310,26 @@ export function createVaultProvider(options: VaultProviderOptions) {
     await reindexPages({ index: context.index, root: context.root, paths, logger })
   }
 
+  /**
+   * Runs `read`, then checks that the pages it returns are as the walk saw them: when one changed
+   * or went (the watcher can miss a change, or not have reported it yet), walks the vault and runs
+   * `read` once more, so a page marked `never` or emptied meanwhile does not reach the model.
+   */
+  async function checkedRead<T>(
+    context: VaultContext,
+    read: (context: VaultContext) => Promise<CheckedRead<T>>,
+  ) {
+    const first = await read(context)
+    if (!(await anyChanged(context.root, first.held))) return first.value
+    await walk(context.index, context.root, context.layout)
+    const again: VaultContext = {
+      ...context,
+      pages: await context.index.readablePages(),
+      now: now(),
+    }
+    return (await read(again)).value
+  }
+
   async function search(
     context: VaultContext,
     scope: MemoryProviderScope,
@@ -289,11 +355,9 @@ export function createVaultProvider(options: VaultProviderOptions) {
       const held = current.get(hit.path)
       return held === undefined ? [] : [{ hit, held }]
     })
-    const notes = await withPageText(
-      hits.map((entry) => entry.held),
-      bodiesOf(context),
-    )
-    return hits.map(({ hit, held }, position) => {
+    const found = hits.map((entry) => entry.held)
+    const notes = await withPageText(found, bodiesOf(context))
+    const results = hits.map(({ hit, held }, position) => {
       const passage = hit.passage.trim()
       const result: MemoryProviderSearchResult = {
         note: notes[position] ?? held.note,
@@ -302,6 +366,8 @@ export function createVaultProvider(options: VaultProviderOptions) {
       }
       return result
     })
+    const read: CheckedRead<MemoryProviderSearchResult[]> = { value: results, held: found }
+    return read
   }
 
   const provider = defineMemoryProvider({
@@ -313,21 +379,22 @@ export function createVaultProvider(options: VaultProviderOptions) {
     scopes: ['personal', 'project'],
     settingsSectionId: VAULT_SETTINGS_SECTION_ID,
     list: (request) =>
-      inVault([request.scope], request.signal, async (context) => {
-        // Filtered first, so a list of the pinned pages reads only their text.
-        const held = byExpiry(notesOf(context, request.scope), request.expiry, context.now).filter(
-          (note) => request.load === undefined || (note.note.load ?? 'on-demand') === request.load,
-        )
-        return { notes: await withPageText(held, bodiesOf(context)) }
-      }),
+      inVault([request.scope], request.signal, async (context) =>
+        // The pinned pages load into every Session, so they are checked as search results are.
+        request.load === 'always'
+          ? checkedRead(context, (current) => listNotes(current, request))
+          : (await listNotes(context, request)).value,
+      ),
     search: (request) =>
       inVault([request.scope], request.signal, async (context) => ({
-        results: await search(
-          context,
-          request.scope,
-          request.query,
-          request.limit ?? DEFAULT_SEARCH_LIMIT,
-          request.signal,
+        results: await checkedRead(context, (current) =>
+          search(
+            current,
+            request.scope,
+            request.query,
+            request.limit ?? DEFAULT_SEARCH_LIMIT,
+            request.signal,
+          ),
         ),
       })),
     save: (request) => {
@@ -340,6 +407,11 @@ export function createVaultProvider(options: VaultProviderOptions) {
         request.signal,
         async (context) => {
           const store = storeContext(context, request.scope)
+          if (movedFrom !== undefined) {
+            refuseShared(sharedNoteIds(context.pages, context.noteContext, movedFrom), [
+              request.note.id,
+            ])
+          }
           const moved =
             movedFrom === undefined
               ? undefined
@@ -353,14 +425,20 @@ export function createVaultProvider(options: VaultProviderOptions) {
             replaced: outcome.replaced,
           }
         },
+        true,
       )
     },
     delete: (request) =>
-      inVault([request.scope], request.signal, async (context) => {
-        const outcome = await deleteAgentNotes(storeContext(context, request.scope), request.ids)
-        await wrote(context, outcome.touched)
-        return { deleted: outcome.deleted }
-      }),
+      inVault(
+        [request.scope],
+        request.signal,
+        async (context) => {
+          const outcome = await deleteAgentNotes(storeContext(context, request.scope), request.ids)
+          await wrote(context, outcome.touched)
+          return { deleted: outcome.deleted }
+        },
+        true,
+      ),
     listBySourceSession: (request) =>
       inVault(
         request.scope === undefined ? [] : [request.scope],
@@ -388,17 +466,22 @@ export function createVaultProvider(options: VaultProviderOptions) {
         },
       ),
     setLoad: (request) =>
-      inVault([request.scope], request.signal, async (context) => {
-        const touched = await setNoteLoad(
-          storeContext(context, request.scope),
-          request.id,
-          request.load,
-        )
-        if (touched === null) {
-          throw new Error(`The vault holds no note "${request.id}" in this set of notes.`)
-        }
-        await wrote(context, [touched])
-      }),
+      inVault(
+        [request.scope],
+        request.signal,
+        async (context) => {
+          const touched = await setNoteLoad(
+            storeContext(context, request.scope),
+            request.id,
+            request.load,
+          )
+          if (touched === null) {
+            throw new Error(`The vault holds no note "${request.id}" in this set of notes.`)
+          }
+          await wrote(context, [touched])
+        },
+        true,
+      ),
     getStatus: async () => {
       try {
         const opened = openDatabase()

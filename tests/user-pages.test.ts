@@ -43,6 +43,33 @@ describe('the provider reads every page of the vault (decision 24)', () => {
     })
   })
 
+  it("never reads a folder left out inside the agent's folder, its notes included", async () => {
+    const vault = await vaultWith({
+      settings: { agentFolder: 'Notes', excludedFolders: ['Notes/Private'] },
+    })
+    await vault.write('Notes/Private/Diary.md', 'A secretword of mine.')
+    await vault.write('Notes/Private/2025/Day.md', 'Another secretword.')
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'secretword' }))
+    await vault.write('Notes/Private/Moved tea.md', await vault.read('Notes/Prefers tea.md'))
+    await vault.remove('Notes/Prefers tea.md')
+
+    expect(await vault.search('secretword')).toEqual([])
+    expect(await vault.list()).toEqual([])
+  })
+
+  it.each([
+    ['any letter case', '---\nOpenWaggle: NEVER\n---\nsecretword'],
+    ['a list', '---\nopenwaggle:\n  - never\n---\nsecretword'],
+    ['a header that does not parse', '---\nopenwaggle: [never\n---\nsecretword'],
+    ['no closing fence', '---\nopenwaggle: never\nsecretword'],
+  ])('never reads a page marked never in %s', async (_case, content) => {
+    const vault = await vaultWith()
+    await vault.write('Diary.md', content)
+
+    expect(await vault.search('secretword')).toEqual([])
+    expect(await vault.list()).toEqual([])
+  })
+
   it('reads the title as the text, and the page without front matter or heading markers as details', async () => {
     const vault = await vaultWith()
     await vault.write('Alice.md', '---\ntags: [person]\n---\n# Alice\nperson\n')

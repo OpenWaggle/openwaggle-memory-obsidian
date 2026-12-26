@@ -2,8 +2,8 @@
  * Brings the index up to date with the vault (OpenWaggle #622, decision 24): a walk of the
  * vault's folders, a size and modification time for each page, and a read of only the pages that
  * changed since the index last saw them. A page that is gone, or now in a left-out folder, leaves
- * the index. The provider runs it at the start of an operation unless its watcher saw nothing
- * change (`vault-watch.ts`), and runs `reindexPages` on the pages it just wrote.
+ * the index. The provider runs it at the start of every write, and of a read unless its watcher
+ * saw nothing change (`vault-watch.ts`), and runs `reindexPages` on the pages it just wrote.
  */
 import { readVaultPage } from '../shared/page-file.ts'
 import { pageTitle } from '../shared/page-names.ts'

@@ -76,6 +76,7 @@ describe('watching the vault (decision 24)', () => {
     const { vault, watcher, notified } = await watchedVault()
     await vault.settings({ excludedFolders: ['Private'] })
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.write('Pictures/cat.png', 'An attachment saved.')
 
     watcher.emit('OpenWaggle/Prefers tea.md')
     watcher.emit('OpenWaggle')
@@ -210,6 +211,48 @@ describe('what the watcher catches (review round 1)', () => {
     expect(notified).toBeGreaterThan(0)
     expect((await vault.list()).map((note) => note.id)).toEqual(['Travel.md'])
   }, 15_000)
+})
+
+describe('what the watcher catches (review round 2)', () => {
+  it('reports a folder with a dot in its name, or a name that is gone, but not an attachment saved', async () => {
+    const { vault, watcher, notified } = await watchedVault()
+    await vault.write('Journal 2.0/Day.md', 'A day.')
+    await vault.write('Pictures/cat.png', 'An attachment saved.')
+    await vault.list()
+
+    watcher.emit('Pictures/cat.png')
+    await wait(DEBOUNCED_MS)
+    expect(notified()).toBe(0)
+
+    watcher.emit('Journal 2.0')
+    await waitFor(() => notified() > 0, 2000)
+    expect(notified()).toBe(1)
+
+    await vault.remove('Archive 1.5')
+    watcher.emit('Archive 1.5')
+    await waitFor(() => notified() > 1, 2000)
+    expect(notified()).toBe(2)
+  })
+
+  it('never opens again or reports a change once stopped', async () => {
+    const watcher = fakeWatch()
+    let notified = 0
+    const watching = createVaultWatcher({
+      watch: watcher.watch,
+      onChanged: () => (notified += 1),
+      now: () => NOW,
+    })
+    watching.ensure('/vault', vaultLayout(DEFAULT_SETTINGS))
+    watcher.emit('Travel.md')
+    watching.stop()
+    watcher.emit('Health.md')
+    watching.ensure('/vault', vaultLayout(DEFAULT_SETTINGS))
+    watching.ensure('/other vault', vaultLayout(DEFAULT_SETTINGS))
+    await wait(DEBOUNCED_MS)
+
+    expect(watcher.opened()).toBe(1)
+    expect(notified).toBe(0)
+  })
 })
 
 describe('an operation OpenWaggle gives up on', () => {

@@ -154,7 +154,7 @@ describe('a backup left by a pin that could not finish (decision 24)', () => {
     expect(await backups(vault)).toEqual([{ path: 'Travel.md', kept: 1 }])
   })
 
-  it("is never put back on another vault's page with the same path, and is dropped", async () => {
+  it("is never put back on another vault's page with the same path, and is kept for it", async () => {
     const vault = await vaultWith()
     const modified = await pageAt(vault, 'Travel.md', '---\nopenwaggle: al')
     await leaveBackup(vault, 'Travel.md', { writtenAt: modified, root: '/another/vault' })
@@ -162,7 +162,7 @@ describe('a backup left by a pin that could not finish (decision 24)', () => {
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
 
     expect(await vault.read('Travel.md')).toBe('---\nopenwaggle: al')
-    expect(await backups(vault)).toEqual([])
+    expect(await backups(vault)).toEqual([{ path: 'Travel.md', kept: 0 }])
   })
 
   it('is left alone while it may belong to a write still running in another process', async () => {
@@ -207,16 +207,18 @@ describe('a backup that cannot be settled', () => {
 })
 
 describe('a vault switch', () => {
-  it("drops the old vault's backups", async () => {
+  it("keeps the old vault's unsettled backups, the only copy of a page cut short, and drops its kept ones", async () => {
     const vault = await vaultWith()
     const other = await vaultWith()
     await vault.list()
     await leaveBackup(vault, 'Travel.md', { writtenAt: Date.now() })
+    await leaveBackup(vault, 'Changed since.md', { writtenAt: Date.now() })
+    await vault.db.run("UPDATE page_backup SET kept = 1 WHERE path = 'Changed since.md'")
     await vault.settings({ vaultPath: other.vault })
 
     await vault.list()
 
-    expect(await backups(vault)).toEqual([])
+    expect(await backups(vault)).toEqual([{ path: 'Travel.md', kept: 0 }])
   })
 })
 

@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmod, mkdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import { putPageBytes } from '../main/vault-files.ts'
@@ -49,6 +58,17 @@ describe("the agent's own pages (decision 24)", () => {
     })
     expect(saved.note.readOnly).toBeUndefined()
     expect(await vault.list()).toEqual([saved.note])
+  })
+
+  it('names a long note without cutting a character in half, and lists it back', async () => {
+    const vault = await vaultWith()
+    const text = `${'あ'.repeat(59)}😀${'い'.repeat(10)}`
+
+    const saved = await vault.save(writeNote({ id: 'n_1', text }))
+
+    expect(await vault.pages()).toEqual([`OpenWaggle/${'あ'.repeat(59)}.md`])
+    expect(saved.note.openUrl).toStartWith('obsidian://open?vault=My%20Vault&file=OpenWaggle')
+    expect((await vault.list()).map((note) => note.id)).toEqual(['n_1'])
   })
 
   it('names a clash with a short number', async () => {
@@ -161,9 +181,27 @@ describe("the agent's own pages (decision 24)", () => {
     await symlink(outside, vault.file('OpenWaggle'))
 
     await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
-      'leads outside the vault',
+      'OpenWaggle is a symbolic link or lies under one',
     )
+    expect(await readdir(outside)).toEqual([])
   })
+
+  it.each([
+    ['is', 'OpenWaggle', 'OpenWaggle'],
+    ['lies under', 'AI/OpenWaggle', 'AI'],
+  ])(
+    'refuses an agent folder that %s a symbolic link leading inside the vault',
+    async (_how, agentFolder, linked) => {
+      const vault = await vaultWith({ settings: { agentFolder } })
+      await mkdir(vault.file('Real'))
+      await symlink(vault.file('Real'), vault.file(linked))
+
+      await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
+        `${agentFolder} is a symbolic link or lies under one`,
+      )
+      expect(await vault.pages('Real')).toEqual([])
+    },
+  )
 
   it('pins its own page through its openwaggle property, keeping the rest', async () => {
     const vault = await vaultWith()
@@ -260,7 +298,7 @@ describe('Project notes in the vault (decision 24)', () => {
 })
 
 describe('an agent page that grew past 2 MB since the vault was read', () => {
-  it('is refused for a correction or a pin, never replaced', async () => {
+  it('is never replaced by a correction or a pin', async () => {
     const vault = await testVault({ watch: QUIET_WATCH })
     vaults.push(vault)
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
@@ -268,12 +306,11 @@ describe('an agent page that grew past 2 MB since the vault was read', () => {
     const grown = `${await vault.read(file)}\n${'Long notes. '.repeat(200_000)}`
     await vault.write(file, grown)
 
-    await expect(
-      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' })),
-    ).rejects.toThrow('larger than 2 MB')
+    // The walk before each write finds the page too large to read, so it holds no note now.
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('larger than 2 MB')
+    ).rejects.toThrow('The vault holds no note "n_1"')
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
     expect(await vault.read(file)).toBe(grown)
   })
 })

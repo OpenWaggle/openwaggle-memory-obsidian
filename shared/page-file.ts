@@ -28,12 +28,9 @@ import { ALWAYS, LOAD_PROPERTY, NEVER, pinEdit } from './page-pin.ts'
 import { frontmatterValue } from './yaml-header.ts'
 
 const HEADER_PATTERN = /^(?<open>---[ \t]*\r?\n)(?<yaml>[\s\S]*?)^(?<close>---[ \t]*(?:\r?\n|$))/m
-/**
- * A header that does not parse may still say `never`, with any spacing, quoting or comment; such
- * a page is left out, never read.
- */
-const NEVER_LINE_PATTERN =
-  /^[ \t]*(["']?)openwaggle\1[ \t]*:[ \t]*(["']?)never\2[ \t]*(?:#.*)?\r?$/m
+const OPENING_FENCE = /^---[ \t]*\r?\n/
+const NAMES_PROPERTY = /openwaggle/i
+const NAMES_NEVER = /\bnever\b/i
 
 /** Why a page cannot be pinned or unpinned, said without quoting the page. */
 export class PagePinError extends Error {
@@ -91,19 +88,51 @@ function plainPage(body: string) {
   return reading
 }
 
+function namesNever(text: string) {
+  return NAMES_PROPERTY.test(text) && NAMES_NEVER.test(text)
+}
+
+function isNeverValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(isNeverValue)
+  return typeof value === 'string' && value.trim().toLowerCase() === NEVER
+}
+
+/** Whether a parsed header says `never` under `openwaggle`, in any letter case, or in a list. */
+function headerSaysNever(header: unknown) {
+  if (typeof header !== 'object' || header === null) return false
+  return Object.entries(header).some(
+    ([key, value]) => key.trim().toLowerCase() === LOAD_PROPERTY && isNeverValue(value),
+  )
+}
+
+/**
+ * Whether a page whose header could not be read may still mean `never`, so it is left out: a
+ * header that does not parse but names `openwaggle` and `never`, or an opened header with no
+ * closing fence that has a line naming both.
+ */
+function unreadHeaderSaysNever(content: string, yaml: string | null) {
+  if (yaml !== null) return namesNever(yaml)
+  return OPENING_FENCE.test(content) && content.split('\n').some(namesNever)
+}
+
 /** Reads a page's text; `file` gives the times an agent page's header leaves out. */
 export function readVaultPage(content: string, file: PageTimes) {
   const header = splitHeader(content)
-  if (header === null) return plainPage(content.trim())
+  if (header === null) {
+    return unreadHeaderSaysNever(content, null) ? NEVER_PAGE : plainPage(content.trim())
+  }
   const body = header.rest.trim()
   const parsed = frontmatterValue(header.yaml)
   if (!parsed.ok) {
-    if (NEVER_LINE_PATTERN.test(header.yaml)) return NEVER_PAGE
+    if (unreadHeaderSaysNever(content, header.yaml)) return NEVER_PAGE
     const reading: VaultPageReading = { ...plainPage(body), headerErrors: parsed.codes }
     return reading
   }
+  if (headerSaysNever(parsed.value)) return NEVER_PAGE
+  // A header that is one value or a list, not properties, as `openwaggle:never` reads.
+  const properties = typeof parsed.value === 'object' && !Array.isArray(parsed.value)
+  if (!properties && namesNever(header.yaml)) return NEVER_PAGE
   const property = propertyOf(parsed.value, LOAD_PROPERTY)
-  if (property === NEVER) return NEVER_PAGE
   const load: MemoryNoteLoadKind = property === ALWAYS ? 'always' : 'on-demand'
   const agent =
     propertyOf(parsed.value, AGENT_PAGE_ID) !== undefined
@@ -132,6 +161,11 @@ export function readVaultPage(content: string, file: PageTimes) {
     agent: { note: agent.note, retired: agent.retired },
   }
   return reading
+}
+
+/** Whether Memory leaves the page out, as `openwaggle: never` in any form says. */
+export function isNeverPage(content: string) {
+  return readVaultPage(content, { createdAt: 0, updatedAt: 0 }).kind === 'never'
 }
 
 /** Whether the page's `openwaggle` is `always`; a header that does not parse holds no pin. */

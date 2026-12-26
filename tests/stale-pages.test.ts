@@ -1,0 +1,373 @@
+/**
+ * Writes and reads against pages that changed since the vault was last walked or indexed: the
+ * person's edit in Obsidian, a sync tool's, or a copy Obsidian made (review round 2). A watcher
+ * that never reports stands for one that missed a change on a synced folder.
+ */
+import { afterEach, describe, expect, it } from 'bun:test'
+import { realpath, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
+import { readPageFile, vaultFileSystem } from '../main/vault-files.ts'
+import { VaultIndex } from '../main/vault-index.ts'
+import { sharedNoteIds, vaultNotes } from '../main/vault-notes.ts'
+import {
+  deleteAgentNotes,
+  PageChangedError,
+  saveAgentNote,
+  setNoteLoad,
+  type StoreContext,
+} from '../main/vault-store.ts'
+import type { WatchVault } from '../main/vault-watch.ts'
+import { vaultLayout } from '../shared/layout.ts'
+import { DEFAULT_SETTINGS } from '../shared/settings.ts'
+import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
+
+const QUIET_WATCH: WatchVault = () => ({ close: () => {} })
+const PROJECT: MemoryProviderScope = { kind: 'project', projectPath: '/code/app' }
+const TEA = 'OpenWaggle/Prefers tea.md'
+/** Obsidian's Make a copy; it sorts before the page it copied. */
+const COPY = 'OpenWaggle/Prefers tea 1.md'
+const realLink = vaultFileSystem.link
+const vaults: TestVault[] = []
+
+async function quietVault() {
+  const vault = await testVault({ watch: QUIET_WATCH, now: () => Date.now() })
+  vaults.push(vault)
+  return vault
+}
+
+afterEach(async () => {
+  vaultFileSystem.link = realLink
+  await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
+})
+
+/** What the store gets for Personal notes, from the index as the last walk left it. */
+async function storeAsWalked(vault: TestVault, scope: MemoryProviderScope = PERSONAL) {
+  const pages = await new VaultIndex(vault.db).readablePages()
+  const noteContext = { layout: vaultLayout(DEFAULT_SETTINGS), vaultName: 'My Vault' }
+  const context: StoreContext = {
+    root: await realpath(vault.vault),
+    db: vault.db,
+    agentFolder: 'OpenWaggle',
+    notes: vaultNotes(pages, noteContext, scope),
+    shared: sharedNoteIds(pages, noteContext, scope),
+    now: Date.now(),
+  }
+  return context
+}
+
+/** Runs `change` right after the next new page is linked into place, as a person's edit then. */
+function afterNextNewPage(change: () => Promise<void>) {
+  vaultFileSystem.link = async (from, to) => {
+    vaultFileSystem.link = realLink
+    await realLink(from, to)
+    await change()
+  }
+}
+
+describe('a write after a change the watcher missed', () => {
+  it('keeps a page the person took over, removing memory-id, when the agent removes the note', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.list()
+    const mine = '---\ntags: [mine]\n---\nMy own essay, written over the agent page.\n'
+    await vault.write(TEA, mine)
+
+    const removed = await vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL })
+
+    expect(removed.deleted).toEqual([])
+    expect(await vault.read(TEA)).toBe(mine)
+  })
+
+  it('keeps a page the person took over when the agent corrects or replaces the note', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.list()
+    const mine = '# My page\nI rewrote this myself.\n'
+    await vault.write(TEA, mine)
+
+    // The correction finds no page of n_1 now, so it writes a new one, which n_2 then replaces.
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers coffee' }))
+    expect(await vault.read(TEA)).toBe(mine)
+    await vault.save(writeNote({ id: 'n_2', text: 'Prefers tea' }), { replaces: ['n_1'] })
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers tea 2.md', TEA])
+    expect(await vault.read(TEA)).toBe(mine)
+  })
+
+  it('pins the agent page from its text now, keeping a paragraph the person added', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
+    await vault.list()
+    await vault.write(TEA, `${await vault.read(TEA)}\nMy added paragraph.\n`)
+
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL })
+
+    const page = await vault.read(TEA)
+    expect(page).toContain('openwaggle: always')
+    expect(page).toContain('My added paragraph.')
+  })
+
+  it('never pins a page the person marked openwaggle: never since', async () => {
+    const vault = await quietVault()
+    await vault.write('Diary/a.md', 'A plain page.')
+    await vault.list()
+    const never = '---\nopenwaggle: never\n---\nNow private.\n'
+    await vault.write('Diary/a.md', never)
+
+    await expect(
+      vault.provider.setLoad({ scope: PERSONAL, id: 'Diary/a.md', load: 'always', signal: SIGNAL }),
+    ).rejects.toThrow()
+    expect(await vault.read('Diary/a.md')).toBe(never)
+  })
+})
+
+describe('a page that changes between the walk and the write', () => {
+  it.each([
+    ['its text changed', (page: string) => `${page}\nMy added paragraph.\n`],
+    ['its memory-id is gone', () => '---\ntags: [mine]\n---\nMine now.\n'],
+    ['its header no longer parses', (page: string) => page.replace('---\n', '---\ntags: [a\n')],
+    ['it is marked never', (page: string) => page.replace('---\n', '---\nopenwaggle: never\n')],
+  ])('is left as it is when %s, for a correction, a removal or a pin', async (_case, edit) => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const store = await storeAsWalked(vault)
+    const edited = edit(await vault.read(TEA))
+    await vault.write(TEA, edited)
+
+    for (const write of [
+      () =>
+        saveAgentNote(
+          store,
+          writeNote({ id: 'n_1', text: 'Prefers tea', details: 'x' }),
+          [],
+          undefined,
+        ),
+      () => saveAgentNote(store, writeNote({ id: 'n_1', text: 'Prefers coffee' }), [], undefined),
+      () => deleteAgentNotes(store, ['n_1']),
+      () => setNoteLoad(store, 'n_1', 'always'),
+    ]) {
+      await expect(write()).rejects.toThrow(`${TEA} changed while OpenWaggle was`)
+    }
+    expect(await vault.pages()).toEqual([TEA])
+    expect(await vault.read(TEA)).toBe(edited)
+  })
+
+  it('writes nothing when the page is gone', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const store = await storeAsWalked(vault)
+    await vault.remove(TEA)
+
+    await expect(
+      saveAgentNote(store, writeNote({ id: 'n_1', text: 'Prefers tea' }), [], undefined),
+    ).rejects.toThrow(PageChangedError)
+    expect(await vault.pages()).toEqual([])
+  })
+
+  it('writes nothing when a replaced page or the page moved from changed', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const store = await storeAsWalked(vault)
+    const [held] = store.notes
+    const edited = `${await vault.read(TEA)}\nMine.\n`
+    await vault.write(TEA, edited)
+
+    await expect(
+      saveAgentNote(store, writeNote({ id: 'n_2', text: 'Prefers tea' }), ['n_1'], undefined),
+    ).rejects.toThrow(PageChangedError)
+    const project = {
+      ...store,
+      agentFolder: 'OpenWaggle/Projects/app',
+      notes: [],
+      shared: new Map(),
+    }
+    await expect(
+      saveAgentNote(project, writeNote({ id: 'n_1', text: 'Prefers tea' }), [], held),
+    ).rejects.toThrow(PageChangedError)
+    expect(await vault.pages()).toEqual([TEA])
+    expect(await vault.read(TEA)).toBe(edited)
+  })
+
+  it('keeps a replaced page that changed after the new note was written, and does not report it replaced', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const store = await storeAsWalked(vault)
+    const edited = `${await vault.read(TEA)}\nMine.\n`
+    afterNextNewPage(() => writeFile(vault.file(TEA), edited))
+
+    const outcome = await saveAgentNote(
+      store,
+      writeNote({ id: 'n_2', text: 'Prefers green tea' }),
+      ['n_1'],
+      undefined,
+    )
+
+    expect(outcome.replaced).toEqual([])
+    expect(await vault.read(TEA)).toBe(edited)
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers green tea.md', TEA])
+  })
+
+  it.each([
+    ['a renamed note', 'OpenWaggle', 'Prefers coffee', 'OpenWaggle/Prefers coffee.md', false],
+    [
+      'a moved note',
+      'OpenWaggle/Projects/app',
+      'Prefers tea',
+      'OpenWaggle/Projects/app/Prefers tea.md',
+      true,
+    ],
+  ])(
+    'keeps the old page of %s when it changed after the new page was written, and fails',
+    async (_case, agentFolder, text, written, moves) => {
+      const vault = await quietVault()
+      await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+      const store = await storeAsWalked(vault)
+      const [held] = store.notes
+      const target = moves ? { ...store, agentFolder, notes: [], shared: new Map() } : store
+      const edited = `${await vault.read(TEA)}\nMine.\n`
+      afterNextNewPage(() => writeFile(vault.file(TEA), edited))
+
+      await expect(
+        saveAgentNote(target, writeNote({ id: 'n_1', text }), [], moves ? held : undefined),
+      ).rejects.toThrow(`${TEA} changed while OpenWaggle was saving a note`)
+      expect(await vault.read(TEA)).toBe(edited)
+      expect(await vault.exists(written)).toBe(true)
+    },
+  )
+
+  it('refuses to pin a page of the person that is now marked never', async () => {
+    const vault = await quietVault()
+    await vault.write('Diary/a.md', 'A plain page.')
+    await vault.list()
+    const store = await storeAsWalked(vault)
+    const never = '---\nOpenWaggle: Never\n---\nNow private.\n'
+    await vault.write('Diary/a.md', never)
+
+    await expect(setNoteLoad(store, 'Diary/a.md', 'always')).rejects.toThrow(
+      'It is now marked openwaggle: never',
+    )
+    await expect(setNoteLoad(store, 'Diary/a.md', 'on-demand')).rejects.toThrow(
+      'It is now marked openwaggle: never',
+    )
+    expect(await vault.read('Diary/a.md')).toBe(never)
+  })
+})
+
+/** A vault with the agent's page and a copy of it carrying its ID, `extra` in its header. */
+async function copied(extra = '') {
+  const vault = await testVault()
+  vaults.push(vault)
+  await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+  const copy = `${(await vault.read(TEA)).replace('---\n', `---\n${extra}`)}\nMy additions.\n`
+  await vault.write(COPY, copy)
+  return { vault, copy }
+}
+
+describe('two pages with one note ID, as Make a copy or a sync conflict leaves', () => {
+  it('lists the first by path as the note and the other as the person’s page', async () => {
+    const { vault } = await copied()
+    // The copy sorts first, so it carries the note.
+    expect((await vault.list()).map((note) => [note.id, note.readOnly ?? false])).toEqual([
+      ['n_1', false],
+      [TEA, true],
+    ])
+  })
+
+  it.each([
+    [
+      'a correction',
+      (vault: TestVault) => vault.save(writeNote({ id: 'n_1', text: 'Prefers coffee' })),
+    ],
+    [
+      'a replacement',
+      (vault: TestVault) =>
+        vault.save(writeNote({ id: 'n_2', text: 'Green' }), { replaces: ['n_1'] }),
+    ],
+    [
+      'a removal',
+      (vault: TestVault) =>
+        vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
+    ],
+    [
+      'a pin',
+      (vault: TestVault) =>
+        vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
+    ],
+    [
+      'a move',
+      (vault: TestVault) =>
+        vault.provider.save({
+          scope: PROJECT,
+          movedFrom: PERSONAL,
+          note: writeNote({ id: 'n_1', text: 'Prefers tea' }),
+          signal: SIGNAL,
+        }),
+    ],
+  ])('refuses %s before writing anything, naming both pages', async (_case, write) => {
+    const { vault, copy } = await copied()
+    const original = await vault.read(TEA)
+
+    await expect(write(vault)).rejects.toThrow(
+      `${COPY}, ${TEA} all carry the note ID n_1, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it`,
+    )
+    expect(await vault.pages()).toEqual([COPY, TEA])
+    expect(await vault.read(TEA)).toBe(original)
+    expect(await vault.read(COPY)).toBe(copy)
+  })
+
+  it('counts a retired copy, and no longer a copy whose memory-id was removed', async () => {
+    const { vault } = await copied('status: deprecated\n')
+
+    await expect(
+      vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
+    ).rejects.toThrow('all carry the note ID n_1')
+
+    await vault.write(COPY, (await vault.read(COPY)).replace('memory-id: n_1\n', ''))
+    const removed = await vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL })
+
+    expect(removed.deleted).toEqual(['n_1'])
+    expect(await vault.pages()).toEqual([COPY])
+  })
+})
+
+describe('what reaches the model after a change the watcher missed', () => {
+  it('leaves out of search a page marked never since it was indexed', async () => {
+    const vault = await quietVault()
+    await vault.write('Diary/secret.md', 'My passport number is in here, zebra.')
+    expect((await vault.search('zebra')).map((result) => result.note.id)).toEqual([
+      'Diary/secret.md',
+    ])
+
+    await vault.write('Diary/secret.md', '---\nopenwaggle: never\n---\nMy passport, zebra.')
+
+    expect(await vault.search('zebra')).toEqual([])
+  })
+
+  it('leaves out of the pinned pages one marked never since, and shows another as it is now', async () => {
+    const vault = await quietVault()
+    await vault.write('Diary/a.md', '---\nopenwaggle: always\n---\nFirst text.')
+    await vault.write('Travel.md', '---\nopenwaggle: always\n---\nWindow seat.')
+    expect(await vault.list(PERSONAL, 'always')).toHaveLength(2)
+
+    await vault.write('Diary/a.md', '---\nopenwaggle: never\n---\nNow private.')
+    await vault.write('Travel.md', '---\nopenwaggle: always\n---\nAisle seat, changed.')
+
+    expect((await vault.list(PERSONAL, 'always')).map((note) => [note.id, note.details])).toEqual([
+      ['Travel.md', 'Aisle seat, changed.'],
+    ])
+  })
+})
+
+describe('reading a page through a folder that leads out of the vault', () => {
+  it('is refused, as a write is', async () => {
+    const vault = await quietVault()
+    const outside = path.join(vault.folder, 'Outside')
+    await vault.write('../Outside/Secret.md', 'Outside the vault.')
+    await symlink(outside, vault.file('Linked'))
+
+    await expect(readPageFile(await realpath(vault.vault), 'Linked/Secret.md')).rejects.toThrow(
+      'leads outside the vault',
+    )
+  })
+})

@@ -31,6 +31,29 @@ describe('reading a vault page (decision 24)', () => {
     expect(readVaultPage(content, FILE_TIMES)).toEqual({ kind: 'never' })
   })
 
+  it.each([
+    ['any letter case', '---\nopenwaggle: NEVER\n---\nPrivate.'],
+    ['surrounding spaces', '---\nopenwaggle: " Never "\n---\nPrivate.'],
+    ['the key in any letter case', '---\nOpenWaggle: never\n---\nPrivate.'],
+    ['a list', '---\nopenwaggle:\n  - always\n  - never\n---\nPrivate.'],
+    ['a flow list', '---\nopenwaggle: [Never]\n---\nPrivate.'],
+    ['a header with never anywhere', '---\ntags: [a\nopenwaggle:\n  - never\n---\nPrivate.'],
+    ['an unclosed flow list', '---\nopenwaggle: [never\n---\nPrivate.'],
+    ['no space after the colon', '---\nopenwaggle:never\n---\nPrivate.'],
+    ['a header with no closing fence', '---\ntitle: x\nopenwaggle: never\nPrivate.'],
+    ['a CRLF header with no closing fence', '---\r\nOpenWaggle: Never\r\nPrivate.'],
+  ])('fails closed on openwaggle: never written with %s', (_case, content) => {
+    expect(readVaultPage(content, FILE_TIMES)).toEqual({ kind: 'never' })
+  })
+
+  it.each([
+    ['in the body of a page with no header', 'Notes on openwaggle: never use it for secrets.'],
+    ['in the body after a header', '---\ntags: [a]\n---\nopenwaggle: never mind.'],
+    ['under another key', '---\nwhy: openwaggle should never forget\n---\nText.'],
+  ])('still reads a page that mentions openwaggle and never %s', (_case, content) => {
+    expect(readVaultPage(content, FILE_TIMES)).toMatchObject({ kind: 'page' })
+  })
+
   it('reads a page whose header does not parse as plain text, with the error codes', () => {
     const reading = readVaultPage('---\ntitle: [unclosed\n---\nThe text.', FILE_TIMES)
 

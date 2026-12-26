@@ -4,10 +4,12 @@
  * created, and one that is missing, not a folder or unreadable makes the provider unavailable. A
  * walk reads every Markdown page except in hidden folders (Obsidian's `.obsidian/` and `.trash/`
  * among them) and folders the user left out, and follows no symbolic link, so nothing outside the
- * vault is read. Writes and removals touch only regular files reached through real folders inside
- * the vault; a write goes to a hidden temporary file that is renamed (or linked) into place. On a
- * file system without hard links (exFAT, FAT, some network and cloud mounts) a new page is made
- * with an exclusive create instead, which never overwrites a page either.
+ * vault is read, and a page is read only when its folder really lies inside the vault. Writes and
+ * removals touch only regular files reached through real folders inside the vault, and a write
+ * goes into no folder that is, or lies under, a symbolic link. A write goes to a hidden temporary
+ * file that is renamed (or linked) into place. On a file system without hard links (exFAT, FAT,
+ * some network and cloud mounts) a new page is made with an exclusive create instead, which never
+ * overwrites a page either. A hard link is a regular file, read and written like any page.
  */
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
@@ -221,7 +223,7 @@ async function regularFile(root: string, pagePath: string) {
 export async function readPageFile(root: string, pagePath: string) {
   const info = await regularFile(root, pagePath)
   if (info === null || info.size > VAULT_PAGE_MAX_BYTES) return null
-  const text = await readFile(absolutePath(root, pagePath), 'utf8')
+  const text = await readFile(await pageInside(root, pagePath), 'utf8')
   return text.startsWith(BYTE_ORDER_MARK) ? text.slice(BYTE_ORDER_MARK.length) : text
 }
 
@@ -247,12 +249,12 @@ function isInside(root: string, target: string) {
   return !leaves && !path.isAbsolute(relative)
 }
 
-async function exists(file: string) {
+/** What is at `file`: a link, something else, or nothing. */
+async function entryAt(file: string) {
   try {
-    await lstat(file)
-    return true
+    return (await lstat(file)).isSymbolicLink() ? 'link' : 'entry'
   } catch (error) {
-    if (isNotFound(error)) return false
+    if (isNotFound(error)) return 'none'
     throw error
   }
 }
@@ -261,19 +263,29 @@ function outside(root: string, folder: string) {
   return new Error(`${folder} leads outside the vault ${root}.`)
 }
 
+/** A write into a folder that is, or lies under, a symbolic link; nothing was written. */
+export class LinkedFolderError extends Error {
+  constructor(folder: string) {
+    super(
+      `${folder} is a symbolic link or lies under one, so OpenWaggle does not write there: pages written through a link read as your pages. Choose a real folder of the vault for the agent's pages in Settings > Memory.`,
+    )
+    this.name = 'LinkedFolderError'
+  }
+}
+
 /**
- * The real folder `folder` names, refused when a link takes it out of the vault. The deepest part
- * that exists is resolved and checked first, and only then is the rest made, one folder at a time
- * below it, so a linked folder on the way never gets a folder made outside the vault.
+ * The real folder `folder` names, refused when a symbolic link is on the way, even one leading
+ * inside the vault, since the walk does not follow links and would not find the page there. Only
+ * then is the rest made, one folder at a time, so a link never gets a folder made through it.
  */
 async function realFolderInside(root: string, folder: string) {
   const segments = folder === '' ? [] : folder.split('/')
-  let existing = segments.length
-  while (
-    existing > 0 &&
-    !(await exists(absolutePath(root, segments.slice(0, existing).join('/'))))
-  ) {
-    existing -= 1
+  let existing = 0
+  while (existing < segments.length) {
+    const entry = await entryAt(absolutePath(root, segments.slice(0, existing + 1).join('/')))
+    if (entry === 'link') throw new LinkedFolderError(folder)
+    if (entry === 'none') break
+    existing += 1
   }
   let real = await realpath(absolutePath(root, segments.slice(0, existing).join('/')))
   if (!isInside(root, real)) throw outside(root, folder)

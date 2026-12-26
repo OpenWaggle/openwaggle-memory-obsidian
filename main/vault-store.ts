@@ -4,11 +4,18 @@
  * that names one fails before anything is written. A page is named after its note; a correction
  * replaces the page and renames it when it still has the name OpenWaggle gave it. Pinning is the
  * one change made to a user's page: its `openwaggle` property, spliced in place.
+ *
+ * The provider walks the vault before every write, and right before each page is replaced,
+ * renamed away, removed or pinned it is read again (`agentPageNow`): a page whose size or
+ * modification time changed since, or that no longer holds the agent's note with that ID, is left
+ * as it is and the write fails, so an edit the person made meanwhile is never lost. A note ID that
+ * two pages of the agent's folder carry, as a copy made in Obsidian or by a sync tool does, is
+ * refused before anything is written.
  */
 import type { ExtensionSqliteDatabase, MemoryNoteLoadKind } from '@openwaggle/extension-sdk'
 import { type AgentNote, rewriteAgentPage, serializeAgentPage } from '../shared/agent-page.ts'
 import { foldPath } from '../shared/layout.ts'
-import { PagePinError, withPagePin } from '../shared/page-file.ts'
+import { isNeverPage, PagePinError, readVaultPage, withPagePin } from '../shared/page-file.ts'
 import { pageFileStem, pageTitle, uniquePageFileName } from '../shared/page-names.ts'
 import { rewriteUserPage } from './page-backup.ts'
 import {
@@ -16,6 +23,7 @@ import {
   folderOf,
   nameOf,
   PageExistsError,
+  pageStat,
   readPageToRewrite,
   removePageFile,
   writePageFile,
@@ -24,6 +32,8 @@ import type { VaultNote } from './vault-notes.ts'
 
 /** How often a new page's name is chosen again when another write took it first. */
 const NAME_ATTEMPTS = 5
+const SAVING = 'saving a note'
+const DELETING = 'removing a note'
 
 /** A save or removal that names a page the user wrote; nothing was written. */
 export class ReadOnlyPageError extends Error {
@@ -38,18 +48,79 @@ export class ReadOnlyPageError extends Error {
   }
 }
 
+/** A page changed since the vault was walked, so the write left it as it is. */
+export class PageChangedError extends Error {
+  constructor(pagePath: string, doing: string) {
+    super(`${pagePath} changed while OpenWaggle was ${doing}, so it was left as it is; try again.`)
+    this.name = 'PageChangedError'
+  }
+}
+
+/** A write naming a note ID that more than one page carries; nothing was written. */
+export class SharedIdError extends Error {
+  constructor(id: string, paths: readonly string[]) {
+    super(
+      `${paths.join(', ')} all carry the note ID ${id}, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it, then try again.`,
+    )
+    this.name = 'SharedIdError'
+  }
+}
+
+/** Refuses a write naming an ID in `shared` (ID to the pages that carry it). */
+export function refuseShared(
+  shared: ReadonlyMap<string, readonly string[]>,
+  ids: readonly string[],
+) {
+  for (const id of ids) {
+    const paths = shared.get(id)
+    if (paths !== undefined) throw new SharedIdError(id, paths)
+  }
+}
+
 export interface StoreContext {
   readonly root: string
   readonly db: ExtensionSqliteDatabase
   /** The folder new agent pages of the set go in. */
   readonly agentFolder: string
-  /** The set's notes as the index read them just now. */
+  /** The set's notes as the walk before this write read them. */
   readonly notes: readonly VaultNote[]
+  /** The note IDs more than one agent page of the set carries, with those pages. */
+  readonly shared: ReadonlyMap<string, readonly string[]>
   readonly now: number
 }
 
 function join(folder: string, name: string) {
   return folder === '' ? name : `${folder}/${name}`
+}
+
+/**
+ * The agent's page `held` names, read now: its text and its note. `PageChangedError` when its size
+ * or modification time is not what the walk saw, or it no longer holds the agent's note with that
+ * ID (gone, its header changed or no longer parses, or marked `never`).
+ */
+async function agentPageNow(root: string, held: VaultNote, doing: string) {
+  const { path } = held.page
+  const content = await readPageToRewrite(root, path)
+  const stamp = await pageStat(root, path)
+  const unchanged =
+    content !== null &&
+    stamp !== null &&
+    stamp.modifiedAt === held.page.modifiedAt &&
+    stamp.size === held.page.size
+  if (!unchanged) throw new PageChangedError(path, doing)
+  const reading = readVaultPage(content, {
+    createdAt: stamp.createdAt,
+    updatedAt: stamp.modifiedAt,
+  })
+  const agent = reading.kind === 'page' ? reading.agent : null
+  if (agent === null || agent.note.id !== held.note.id) throw new PageChangedError(path, doing)
+  return { content, note: agent.note }
+}
+
+/** Removes the agent's page `held` names, once `agentPageNow` finds it unchanged. */
+async function removeAgentPage(root: string, held: VaultNote, doing: string) {
+  await agentPageNow(root, held, doing)
+  await removePageFile(root, held.page.path)
 }
 
 /** Whether `name` is the one OpenWaggle gives a page about `text`, a clash number included. */
@@ -70,32 +141,38 @@ async function freeName(root: string, folder: string, text: string, freed: reado
 }
 
 /**
- * Writes `content` as a page about `text` in `folder`: over one of `freed` when the name falls on
- * it, else under a new name no other write took meanwhile. Returns the page's path.
+ * Writes `content` as a page about `text` in `folder`: over one of the agent's pages in `freed`
+ * when the name falls on it and it is unchanged, else under a new name no other write took
+ * meanwhile. Returns the page's path.
  */
 async function writeNamedPage(
   root: string,
   folder: string,
   text: string,
   content: string,
-  freed: readonly string[],
+  freed: readonly VaultNote[],
 ) {
+  const freedNames = freed.map((held) => nameOf(held.page.path))
   for (let attempt = 1; ; attempt += 1) {
-    const name = await freeName(root, folder, text, freed)
-    const target = join(folder, name)
-    const existingName = freed.find((old) => foldPath(old) === foldPath(name))
+    const name = await freeName(root, folder, text, freedNames)
+    const onto = freed.find((held) => foldPath(nameOf(held.page.path)) === foldPath(name))
     try {
-      if (existingName !== undefined) {
-        const onto = join(folder, existingName)
-        await writePageFile(root, onto, content, 'replace')
-        return onto
+      if (onto !== undefined) {
+        await agentPageNow(root, onto, SAVING)
+        await writePageFile(root, onto.page.path, content, 'replace')
+        return onto.page.path
       }
+      const target = join(folder, name)
       await writePageFile(root, target, content, 'create')
       return target
     } catch (error) {
       if (!(error instanceof PageExistsError) || attempt >= NAME_ATTEMPTS) throw error
     }
   }
+}
+
+function inFolder(notes: readonly VaultNote[], folder: string) {
+  return notes.filter((held) => foldPath(folderOf(held.page.path)) === foldPath(folder))
 }
 
 /**
@@ -109,9 +186,7 @@ async function writeAgentPage(
   replaced: readonly VaultNote[],
 ) {
   if (existing === undefined) {
-    const freed = replaced
-      .filter((old) => foldPath(folderOf(old.page.path)) === foldPath(context.agentFolder))
-      .map((old) => nameOf(old.page.path))
+    const freed = inFolder(replaced, context.agentFolder)
     return writeNamedPage(
       context.root,
       context.agentFolder,
@@ -121,22 +196,17 @@ async function writeAgentPage(
     )
   }
   const { path } = existing.page
-  const current = await readPageToRewrite(context.root, path)
-  const content = current === null ? serializeAgentPage(note) : rewriteAgentPage(current, note)
+  const current = await agentPageNow(context.root, existing, SAVING)
+  const content = rewriteAgentPage(current.content, note)
   const renames = note.text !== existing.note.text && namedAfter(nameOf(path), existing.note.text)
   if (!renames) {
     await writePageFile(context.root, path, content, 'replace')
     return path
   }
   const folder = folderOf(path)
-  const freed = [
-    nameOf(path),
-    ...replaced
-      .filter((old) => foldPath(folderOf(old.page.path)) === foldPath(folder))
-      .map((old) => nameOf(old.page.path)),
-  ]
+  const freed = [existing, ...inFolder(replaced, folder)]
   const target = await writeNamedPage(context.root, folder, note.text, content, freed)
-  if (foldPath(target) !== foldPath(path)) await removePageFile(context.root, path)
+  if (foldPath(target) !== foldPath(path)) await removeAgentPage(context.root, existing, SAVING)
   return target
 }
 
@@ -147,9 +217,29 @@ export interface SaveOutcome {
   readonly touched: readonly string[]
 }
 
+/** Removes the replaced pages still unchanged; a page the person changed meanwhile stays. */
+async function removeReplaced(root: string, replaced: readonly VaultNote[], written: string) {
+  const removed: VaultNote[] = []
+  for (const old of replaced) {
+    // The written page may carry a replaced note's path; that note was replaced by the write.
+    if (foldPath(old.page.path) === foldPath(written)) {
+      removed.push(old)
+      continue
+    }
+    try {
+      await removeAgentPage(root, old, SAVING)
+      removed.push(old)
+    } catch (error) {
+      if (!(error instanceof PageChangedError)) throw error
+    }
+  }
+  return removed
+}
+
 /**
  * Saves `note` and removes the agent pages it replaces, and the note's page in the set it moved
- * from (`movedFrom`). Fails before writing when a page the user wrote is named.
+ * from (`movedFrom`). Fails before writing when a page the user wrote is named, when an ID is
+ * shared, or when a page it would change changed since the walk.
  */
 export async function saveAgentNote(
   context: StoreContext,
@@ -157,6 +247,7 @@ export async function saveAgentNote(
   replaces: readonly string[],
   movedFrom: VaultNote | undefined,
 ) {
+  refuseShared(context.shared, [note.id, ...replaces])
   const byId = new Map(context.notes.map((held) => [held.note.id, held]))
   const existing = byId.get(note.id)
   const replaced = [...new Set(replaces)].flatMap((id) =>
@@ -168,42 +259,62 @@ export async function saveAgentNote(
     ...(movedFrom?.owner === 'user' ? [movedFrom] : []),
   ]
   if (readOnly.length > 0) throw new ReadOnlyPageError(readOnly)
+  const moved = movedFrom === undefined ? [] : [movedFrom]
+  for (const held of [...(existing === undefined ? [] : [existing]), ...replaced, ...moved]) {
+    await agentPageNow(context.root, held, SAVING)
+  }
   const written = await writeAgentPage(context, note, existing, replaced)
-  const removed: string[] = []
-  for (const old of [...replaced, ...(movedFrom === undefined ? [] : [movedFrom])]) {
-    // The written page may carry a replaced note's path, so it is kept rather than removed.
-    if (foldPath(old.page.path) === foldPath(written)) continue
-    await removePageFile(context.root, old.page.path)
-    removed.push(old.page.path)
+  const removed = await removeReplaced(context.root, replaced, written)
+  for (const old of moved) {
+    if (foldPath(old.page.path) !== foldPath(written))
+      await removeAgentPage(context.root, old, SAVING)
   }
   const outcome: SaveOutcome = {
     path: written,
-    replaced: replaced.map((held) => held.note.id),
-    touched: [written, ...removed, ...(existing === undefined ? [] : [existing.page.path])],
+    replaced: removed.map((held) => held.note.id),
+    touched: [
+      written,
+      ...[...removed, ...moved].map((held) => held.page.path),
+      ...(existing === undefined ? [] : [existing.page.path]),
+    ],
   }
   return outcome
 }
 
 /** Removes the agent pages `ids` names; returns the IDs the set held and the pages removed. */
 export async function deleteAgentNotes(context: StoreContext, ids: readonly string[]) {
+  refuseShared(context.shared, ids)
   const wanted = new Set(ids)
   const named = context.notes.filter((held) => wanted.has(held.note.id))
   const readOnly = named.filter((held) => held.owner === 'user')
   if (readOnly.length > 0) throw new ReadOnlyPageError(readOnly)
+  for (const held of named) await agentPageNow(context.root, held, DELETING)
   const deleted: string[] = []
   for (const held of named) {
-    await removePageFile(context.root, held.page.path)
+    await removeAgentPage(context.root, held, DELETING)
     deleted.push(held.note.id)
   }
   return { deleted, touched: named.map((held) => held.page.path) }
 }
 
+/** A user's page pinned or unpinned; refused when it now says `openwaggle: never`. */
+function userPagePin(pinned: boolean) {
+  return (content: string) => {
+    if (isNeverPage(content)) {
+      throw new PagePinError('It is now marked openwaggle: never, so Memory leaves it out.')
+    }
+    return withPagePin(content, pinned)
+  }
+}
+
 /**
- * Pins or unpins a note: the agent's page rewritten in the current layout (a page in the earlier
- * layout moves to it, keeping the keys the person added), a user's page in place with only its
- * `openwaggle` property changed. Returns the page touched; null when the set has no such note.
+ * Pins or unpins a note: the agent's page rewritten in the current layout from its text read now
+ * (a page in the earlier layout moves to it, keeping the keys the person added), a user's page in
+ * place with only its `openwaggle` property changed. Returns the page touched; null when the set
+ * has no such note.
  */
 export async function setNoteLoad(context: StoreContext, id: string, load: MemoryNoteLoadKind) {
+  refuseShared(context.shared, [id])
   const held = context.notes.find((note) => note.note.id === id)
   if (held === undefined) return null
   const pinned = load === 'always'
@@ -214,17 +325,15 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
         db: context.db,
         root: context.root,
         path,
-        edit: (content) => withPagePin(content, pinned),
+        edit: userPagePin(pinned),
         now: context.now,
       })
       // The page went since the vault was read: nothing was pinned.
       return written ? path : null
     }
-    const content = await readPageToRewrite(context.root, path)
-    const agent = held.page.agent
-    if (content === null || agent === null) return null
-    const edited = rewriteAgentPage(content, { ...agent.note, load })
-    if (edited !== content) await writePageFile(context.root, path, edited, 'replace')
+    const current = await agentPageNow(context.root, held, pinned ? 'pinning it' : 'unpinning it')
+    const edited = rewriteAgentPage(current.content, { ...current.note, load })
+    if (edited !== current.content) await writePageFile(context.root, path, edited, 'replace')
     return path
   } catch (error) {
     if (!(error instanceof PagePinError)) throw error

@@ -217,8 +217,9 @@ export class VaultIndex {
 
   /**
    * Empties the index when it was built from another vault than `root`, or by a build whose
-   * `INDEX_VERSION` differs, and drops every page backup of another vault, so one vault's backup
-   * is never put back on another's page. True when it emptied the index.
+   * `INDEX_VERSION` differs, and drops another vault's kept page backups. Its unsettled ones stay:
+   * they may be the only copy of a page a crash cut short, and are settled only in their own vault,
+   * since each is keyed by its vault. True when it emptied the index.
    */
   async useRoot(root: string) {
     const rows = await this.db.query<MetaRow>('SELECT key, value FROM meta WHERE key IN (?, ?)', [
@@ -233,7 +234,7 @@ export class VaultIndex {
       { sql: 'DELETE FROM passages' },
       { sql: 'DELETE FROM pages' },
       { sql: 'DELETE FROM passage_vectors' },
-      { sql: 'DELETE FROM page_backup WHERE root != ?', params: [root] },
+      { sql: 'DELETE FROM page_backup WHERE root != ? AND kept = 1', params: [root] },
       {
         sql: `INSERT INTO meta (key, value) VALUES (?, ?)
           ON CONFLICT (key) DO UPDATE SET value = excluded.value`,

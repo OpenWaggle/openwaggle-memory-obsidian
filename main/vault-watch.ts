@@ -1,15 +1,19 @@
 /**
  * Watches the vault for changes made outside OpenWaggle (in Obsidian, by a sync tool, by hand) and
  * tells OpenWaggle, which reads the provider's notes again (`sdk.memory.notifyChanged`). It also
- * tells the provider whether the vault may have changed since its last walk, so an operation skips
- * the walk when nothing did. A watcher can miss changes on a synced or network folder, so the
- * provider still walks the vault at least every `WALK_AT_LEAST_EVERY_MS`, and on every operation
- * when the watcher cannot run.
+ * tells the provider whether the vault may have changed since its last walk, so a read skips the
+ * walk when nothing did (a write always walks). A watcher can miss changes on a synced or network
+ * folder, so the provider still walks the vault at least every `WALK_AT_LEAST_EVERY_MS`, and on
+ * every operation when the watcher cannot run; the pages a read returns to the model are checked
+ * again too (`vault-provider.ts`).
  *
  * Changes the provider made itself, in hidden folders, in left-out folders and to files that are
- * not pages are not reported. A change to a page the provider just wrote counts as its own only
- * while the page still has the size and modification time that write left, so a person's edit
- * seconds later is still reported. A watcher that fails is opened again by the next operation.
+ * not pages are not reported. A name without `.md` counts when it is a folder or is gone, so a
+ * folder such as `Journal 2.0` moved or removed is reported, and an attachment saved is not. A
+ * change to a page the provider just wrote counts as its own only while the page still has the
+ * size and modification time that write left, so a person's edit seconds later is still
+ * reported. A watcher that fails is opened again by the next operation;
+ * one stopped is never opened again and reports nothing more.
  */
 import { watch as nodeWatch } from 'node:fs'
 import { lstat } from 'node:fs/promises'
@@ -73,13 +77,13 @@ interface OwnEntry {
   readonly stamp?: OwnWrite['stamp']
 }
 
+function nameOf(pagePath: string) {
+  return pagePath.slice(pagePath.lastIndexOf('/') + 1)
+}
+
 function isPageFile(name: string) {
   const dot = name.lastIndexOf('.')
   return dot > 0 && name.slice(dot).toLowerCase() === '.md'
-}
-
-function isPageOrFolder(name: string) {
-  return name.lastIndexOf('.') <= 0 || isPageFile(name)
 }
 
 /** Whether the page still has the stamp the provider's own write left. */
@@ -105,16 +109,31 @@ export function createVaultWatcher(input: {
   let lastWalk = Number.NEGATIVE_INFINITY
   let timer: ReturnType<typeof setTimeout> | undefined
   const own = new Map<string, OwnEntry>()
+  let stopped = false
 
   function pagePathOf(relativePath: string | null) {
     if (relativePath === null) return null
     const pagePath = relativePath.replaceAll('\\', '/')
-    const name = pagePath.slice(pagePath.lastIndexOf('/') + 1)
-    if (pagePath.split('/').some(isHiddenName) || !isPageOrFolder(name)) return undefined
-    // A name without `.md` is a folder: the agent's own, under a left-out folder, is still watched.
-    const leftOut = isPageFile(name) ? isPageLeftOut : isFolderOnPathLeftOut
+    if (pagePath.split('/').some(isHiddenName)) return undefined
+    // A name without `.md` may be a folder: the agent's own, under a left-out folder, is watched.
+    const leftOut = isPageFile(nameOf(pagePath)) ? isPageLeftOut : isFolderOnPathLeftOut
     if (layout !== null && leftOut(layout, pagePath)) return undefined
     return pagePath
+  }
+
+  /** Whether a path that is not a page is a folder or is gone; an attachment saved is neither. */
+  async function folderOrGone(pagePath: string) {
+    if (current === null) return false
+    try {
+      return (await lstat(path.join(current.root, ...pagePath.split('/')))).isDirectory()
+    } catch {
+      return true
+    }
+  }
+
+  async function counts(pagePath: string) {
+    if (!isPageFile(nameOf(pagePath)) && !(await folderOrGone(pagePath))) return false
+    return !(await isOwn(pagePath))
   }
 
   /** Whether a change at `pagePath` is one the provider made itself. */
@@ -132,15 +151,16 @@ export function createVaultWatcher(input: {
       changed()
       return
     }
-    void isOwn(pagePath)
-      .catch(() => false)
-      .then((ownChange) => {
-        if (!ownChange) changed()
-        return ownChange
+    void counts(pagePath)
+      .catch(() => true)
+      .then((counted) => {
+        if (counted) changed()
+        return counted
       })
   }
 
   function changed() {
+    if (stopped) return
     dirty = true
     clearTimeout(timer)
     timer = setTimeout(() => {
@@ -160,7 +180,7 @@ export function createVaultWatcher(input: {
   const watcher: VaultWatcher = {
     ensure: (root, nextLayout) => {
       layout = nextLayout
-      if (current?.root === root || input.watch === null) return
+      if (stopped || current?.root === root || input.watch === null) return
       close()
       dirty = true
       try {
@@ -198,7 +218,10 @@ export function createVaultWatcher(input: {
         own.set(parts.join('/'), { until: now + OWN_WRITE_MS, stamp: write.stamp })
       }
     },
-    stop: close,
+    stop: () => {
+      stopped = true
+      close()
+    },
   }
   return watcher
 }
