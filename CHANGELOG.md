@@ -19,8 +19,9 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
   page is named after the note it holds and opens in Obsidian as that note, with its details below
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages
   inside the folder, and they stay the agent's. Your other pages are read-only to the agent.
-- **Your edits win.** The agent reads its page again right before it changes it, and leaves alone
-  a page you changed since. If you copy one of its pages in Obsidian (or a sync tool makes a
+- **An edit you make while the agent writes wins.** The agent reads its page again right before it
+  changes it, and leaves alone a page you changed since. A correction replaces the page's text, as
+  it always does. If you copy one of its pages in Obsidian (or a sync tool makes a
   conflict copy), it refuses to change that note and tells you which pages carry its ID.
 - **Each project gets its own folder,** `OpenWaggle/Projects/<project>/`. A project's Sessions see
   your vault and that folder, and never another project's notes. This takes an OpenWaggle that

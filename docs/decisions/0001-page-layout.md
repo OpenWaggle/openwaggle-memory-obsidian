@@ -72,8 +72,8 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
 - `openwaggle: never` keeps a page out of Memory entirely, and fails closed: `never` in any letter
   case and with spaces around it, under the key in any letter case, or in a list. A header that
   doesn't parse as properties but names `openwaggle` and `never`, and a header with no closing
-  fence that has a line naming both, leave the page out too. A page that only mentions them in its
-  text is read. Pin and Unpin refuse a page that says `never` by the time they write.
+  fence that has a line naming both, leave the page out too. Any other page that only mentions
+  them in its text is read. Pin and Unpin refuse a page that says `never` by the time they write.
 
 ## Why the keys are short and flat
 

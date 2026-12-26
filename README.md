@@ -77,7 +77,7 @@ the folder, so after an edit, build again and click **Refresh**.
 `never` counts in any letter case and with spaces around it, under the key in any letter case
 (`OpenWaggle: Never`), and in a list (`openwaggle: [never]`). When the front matter doesn't parse
 as properties, or has no closing `---`, a page that names `openwaggle` and `never` there is left
-out too, rather than read by mistake. A page that only mentions them in its text is read.
+out too, rather than read by mistake. Any other page that only mentions them in its text is read.
 
 Any other value, or no `openwaggle` key, leaves the page to search.
 
@@ -114,7 +114,8 @@ rename it or move it to another folder inside the agent's folder and it stays th
 move it out, it becomes your page, read-only to the agent. Keys you or Obsidian add are kept when
 the agent rewrites the page.
 
-Your edits win over the agent's. Before every write the agent walks the vault, and right before it
+An edit you make while the agent writes wins. (A correction replaces the page's whole text, so what
+you added to it earlier goes with the old note.) Before every write the agent walks the vault, and right before it
 replaces, renames, removes or pins one of its pages it reads the page again. If you changed the
 page since (new text, `memory-id` removed, front matter that no longer parses, `openwaggle:
 never`), or removed it, the agent leaves it as it is and the write fails with "changed while
@@ -178,7 +179,8 @@ their folder out or mark the page `openwaggle: never`.
 `openwaggle: always` line, when you pin or unpin one. While that line is written, the page's earlier
 text is kept in OpenWaggle's data folder, and it is put back if the write fails. A copy that a
 crash left unsettled is kept when you choose another vault, and is settled when you choose that
-vault again.
+vault again. A copy that was not put back because you changed the page since stays in that data
+folder until you choose another vault.
 
 **Kept outside the vault**: the search index, with the text of the pages it read and their
 embeddings, is in OpenWaggle's data folder (`sdk.sqlite`), never in the vault. Choosing another
