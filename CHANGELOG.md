@@ -19,6 +19,9 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
   page is named after the note it holds and opens in Obsidian as that note, with its details below
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages
   inside the folder, and they stay the agent's. Your other pages are read-only to the agent.
+- **Your edits win.** The agent reads its page again right before it changes it, and leaves alone
+  a page you changed since. If you copy one of its pages in Obsidian (or a sync tool makes a
+  conflict copy), it refuses to change that note and tells you which pages carry its ID.
 - **Each project gets its own folder,** `OpenWaggle/Projects/<project>/`. A project's Sessions see
   your vault and that folder, and never another project's notes. This takes an OpenWaggle that
   asks extensions for a project's notes; the current one uses them for Personal notes only.
@@ -30,23 +33,33 @@ already have. Turn on **Obsidian vault** in Settings > Memory and choose your va
 ### What it never reads
 
 - `.obsidian/`, `.trash/` and other hidden folders.
-- Folders you leave out in the settings, and pages marked `openwaggle: never`. If a left-out
-  folder holds the agent's folder, only the agent's folder inside it is read.
-- Files that aren't `.md`, files over 2 MB, and anything outside the vault, even through a link.
+- Folders you leave out in the settings, by their path in the vault or their full path. If a
+  left-out folder holds the agent's folder, only the agent's folder inside it is read. A folder
+  inside the agent's folder can be left out too, except its `Projects/` folder.
+- Pages marked `openwaggle: never`, in any letter case or in a list. A page whose front matter
+  doesn't parse as properties, or isn't closed, is left out when it names `openwaggle` and
+  `never` there.
+- Files that aren't `.md`, files over 2 MB, and anything reached through a symbolic link. A hard
+  link is read and written like any page, so a page hard-linked to a file outside the vault is
+  read, and a pin writes to that file.
 
 The search index lives in OpenWaggle's data folder, never in your vault, and it is built on your
 computer. The pages the agent loads or finds go to your model provider, like the rest of a
-conversation.
+conversation. OpenWaggle removes secrets such as API keys from a note's text, details and the
+passage that matched, but not from file and folder names.
 
 ### Known limits
 
-- If the app and its Session Host correct the same agent page at the same moment, the later
-  correction wins. A pin is never undone by the other process.
+- If the app and its Session Host correct the same agent page within the same few milliseconds,
+  the later correction wins. A pin is never undone by the other process.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
   could run in Obsidian. Leave the `OpenWaggle/` folder out of those plugins.
 - Times on the agent's pages are kept to the minute, without a time zone.
-- A pin can overwrite an edit to the same page saved within milliseconds of it, and a page emptied
-  within 10 seconds of a failed pin can get its earlier text back.
+- A pin, or a change to one of the agent's pages, can overwrite an edit to the same page saved
+  within milliseconds of it, and a page emptied within 10 seconds of a failed pin can get its
+  earlier text back.
+- On a very large vault, the first Session can start before the first index is built, without
+  the pinned pages or search.
 - On a file system without hard links, a new page can briefly appear empty, or stay cut short
   after a crash.
 - See the README for the full list.

@@ -59,7 +59,9 @@ the folder, so after an edit, build again and click **Refresh**.
 2. Under **Vault folder**, click **Choose…** and pick your vault's folder, or enter its full path,
    such as `/Users/you/Documents/My Vault`.
 3. Optionally, change the folder the agent writes in (`OpenWaggle` by default), and list the
-   folders Memory leaves out, one per line.
+   folders Memory leaves out, one per line, by their path in the vault (`Journal/2025`) or their
+   full path. The agent's folder can't be hidden (a name starting with `.`) or a symbolic link, or
+   lie under one: Memory never reads those, so the agent couldn't read its own notes back.
 4. Click **Save**. To have the agent save new notes in the vault, choose **Obsidian vault** as
    where new notes go.
 
@@ -71,6 +73,11 @@ the folder, so after an edit, build again and click **Refresh**.
 | --- | --- | --- |
 | `openwaggle` | `always` | The page loads at the start of every Session, up to OpenWaggle's limit for a note (its first 4,000 characters). Pin and Unpin in Settings set and clear it, changing only this line. |
 | `openwaggle` | `never` | The page is never read, searched or loaded. |
+
+`never` counts in any letter case and with spaces around it, under the key in any letter case
+(`OpenWaggle: Never`), and in a list (`openwaggle: [never]`). When the front matter doesn't parse
+as properties, or has no closing `---`, a page that names `openwaggle` and `never` there is left
+out too, rather than read by mistake. A page that only mentions them in its text is read.
 
 Any other value, or no `openwaggle` key, leaves the page to search.
 
@@ -106,6 +113,20 @@ A page is the agent's while it carries `memory-id` **and** lies in the agent's f
 rename it or move it to another folder inside the agent's folder and it stays the agent's. If you
 move it out, it becomes your page, read-only to the agent. Keys you or Obsidian add are kept when
 the agent rewrites the page.
+
+Your edits win over the agent's. Before every write the agent walks the vault, and right before it
+replaces, renames, removes or pins one of its pages it reads the page again. If you changed the
+page since (new text, `memory-id` removed, front matter that no longer parses, `openwaggle:
+never`), or removed it, the agent leaves it as it is and the write fails with "changed while
+OpenWaggle was …; try again". A pin is written from the page as it is then, so a paragraph you
+added stays. When the agent replaces one note with another and you change the old page in the
+moment between, the old page stays.
+
+When two pages in the agent's folder carry the same `memory-id`, as Obsidian's **Make a copy** and
+a sync tool's conflict copies do, the first by path reads as the note and the other as your page.
+Until one of them is gone, the agent refuses to correct, replace, remove, move or pin that note,
+and says which pages carry it: delete one of them, or remove `memory-id` from it, in Obsidian. A
+retired page (`status`) counts too.
 
 Pages OpenWaggle wrote before 2026-12-18 carry Comb's fields (`type: Note`, `description`,
 `generated`, `x-openwaggle-id`…). They still read as the agent's, and a correction or a pin
@@ -145,20 +166,26 @@ their folder out or mark the page `openwaggle: never`.
 
 - `.obsidian/`, `.trash/` and every other hidden folder (a name starting with `.`)
 - folders you leave out in the settings. If one of them holds the agent's folder, only the agent's
-  folder inside it is read, never the left-out folder's other pages
+  folder inside it is read, never the left-out folder's other pages. You can leave out a folder
+  inside the agent's folder too, with every page in it, the agent's included, but not the agent's
+  folder itself, its `Projects/` folder or a folder in that
 - pages marked `openwaggle: never`
 - files that aren't `.md`, files over 2 MB, and anything reached through a symbolic link, so
-  nothing outside the vault is read
+  nothing outside the vault is read through a link. A hard link is a file like any other: a page
+  hard-linked to a file outside the vault is read, and pinning it writes to that file
 
 **Written**: only the agent's own pages, in its folder. On your pages the only change is the
 `openwaggle: always` line, when you pin or unpin one. While that line is written, the page's earlier
-text is kept in OpenWaggle's data folder, and it is put back if the write fails.
+text is kept in OpenWaggle's data folder, and it is put back if the write fails. A copy that a
+crash left unsettled is kept when you choose another vault, and is settled when you choose that
+vault again.
 
 **Kept outside the vault**: the search index, with the text of the pages it read and their
 embeddings, is in OpenWaggle's data folder (`sdk.sqlite`), never in the vault. Choosing another
 vault empties it. Meaning search uses OpenWaggle's local embedding model, so page text never leaves
-your computer. OpenWaggle removes secrets (API keys, tokens) from what the provider returns before
-the model sees it. The files themselves stay as they are.
+your computer. OpenWaggle removes secrets (API keys, tokens) from a note's text, its details and
+the passage that matched before the model sees them, but not from file and folder names, so keep
+secrets out of the names of your pages and folders. The files themselves stay as they are.
 
 **Obsidian plugins that run code**: the agent writes what a conversation gives it, so a page of
 its could hold code that an Obsidian plugin runs. Dataview runs a `dataviewjs` block when Obsidian
@@ -177,9 +204,13 @@ asks you before the agent saves a note.
 
 - **Index:** at the start of an operation the provider walks the vault and reads again only the
   pages whose size or modification time changed. A watcher (`fs.watch`, recursive) tells OpenWaggle
-  about changes made outside it (`sdk.memory.notifyChanged`), and lets an operation skip the walk
-  while nothing changed. The vault is walked at least once a minute anyway, since watchers can miss
-  changes on synced and network folders.
+  about changes made outside it (`sdk.memory.notifyChanged`), and lets a read skip the walk while
+  nothing changed. The vault is walked at least once a minute anyway, and before every write, since
+  watchers can miss changes on synced and network folders. Before search results or the pinned
+  pages go to the model, the provider checks that each of those pages is still as the walk saw it;
+  if one changed or is gone, it walks the vault and reads again. The watcher reports a changed
+  page, and a folder (`Journal 2.0` too) or file that appears, moves or goes; saving an attachment
+  doesn't make OpenWaggle read the notes again.
 - **Word search:** SQLite FTS5 over passages of each page, ranked by BM25 with the title counting
   more. Pages that match every word come first.
 - **Meaning search:** when OpenWaggle's local model is ready, passages are embedded in the
@@ -204,9 +235,10 @@ asks you before the agent saves a note.
   provider both in the app and in its Session Host. Writes are serialized within one process, two
   new pages never overwrite each other (a new page is made only when its name is free), and a pin
   in one process is never undone by the other (a backup younger than 30 seconds is left alone, and
-  a pin is refused while another write to the same page has not settled). But
-  if both processes correct or remove the *same agent page* at the same moment, the later write
-  replaces the earlier one. The extension SDK has no lock that spans processes.
+  a pin is refused while another write to the same page has not settled). Each write also reads
+  the page again right before it changes it. But if both processes correct or remove the *same
+  agent page* within those few milliseconds, the later write replaces the earlier one. The
+  extension SDK has no lock that spans processes.
 - **Meaning search has no similarity floor.** When the model is ready, the pages nearest the query
   in meaning join the word results even when they are only loosely related. A fixed floor isn't
   principled for this model: `multilingual-e5-small` is trained with a low temperature, so its
@@ -214,11 +246,16 @@ asks you before the agent saves a note.
   order is meaningful (the model card's FAQ says so). A floor would need measuring on real vaults.
 - **Times are kept to the minute, without a time zone,** so a vault synced across time zones reads
   them shifted.
-- **A pin can still overwrite an edit made in the same instant.** Pinning one of your pages
-  rewrites it in place. The pin checks the page's size and modification time again just before it
-  writes, and refuses if they changed, but an edit saved between that check and the write (a few
-  milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync tool's history, are
-  the way back.
+- **A write can still overwrite an edit made in the same instant.** Before a pin, or before the
+  agent replaces, renames or removes one of its pages, the page's size and modification time are
+  checked again, and the write is refused if they changed, but an edit saved between that check
+  and the write (a few milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync
+  tool's history, are the way back.
+- **A very large vault can miss the first Session.** The first index reads every page of the
+  vault. OpenWaggle starts building it when the extension starts, but on a very large vault a
+  Session that starts before it is done gets neither the pinned pages nor search results, since
+  OpenWaggle stops waiting for the provider. The index carries on being built, and later Sessions
+  use it.
 - **A page emptied within 10 seconds of a failed pin can get its old text back.** When a pin's
   write fails partway, the page's earlier text is put back the next time the vault is used, if the
   page is empty or holds the start of what the pin or the put-back was writing, and was last

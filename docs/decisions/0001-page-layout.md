@@ -40,7 +40,18 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
 - **Ownership:** a page is the agent's when its header carries `memory-id` and it lies in the
   agent's folder (`OpenWaggle/` unless the person chose another). Renaming it, or moving it to
   another folder inside the agent's folder, keeps it the agent's. Moving it out makes it the
-  person's page. When two pages carry one ID, the first by path keeps it.
+  person's page. When two pages carry one ID, as Obsidian's Make a copy or a sync tool's conflict
+  copy leaves them, the first by path keeps it and the other reads as the person's page. A
+  correction, replacement, removal, move or pin of that ID is then refused before anything is
+  written, naming both pages, until the person deletes one or removes `memory-id` from it. A
+  retired page (`status`) counts.
+- **The person's edit wins.** The agent walks the vault before every write, and reads each of its
+  pages again right before it replaces, renames, removes or pins it. A page whose size or
+  modification time changed since the walk, or that no longer holds the agent's note with that ID
+  (gone, `memory-id` removed, a header that no longer parses, `openwaggle: never`), is left as it
+  is and the write fails. A pin rewrites the page from the text just read, so a paragraph the
+  person added stays. A replaced page that changes after the new page is written stays, and is not
+  reported replaced.
 - **The earlier layout still reads.** A page OpenWaggle wrote before 2026-12-18 carries Comb's
   header (`type`, `description`, `generated`, `verified` and `x-openwaggle-*` keys, with
   `x-openwaggle-id` as its ID) and still reads as the agent's. A correction or a pin rewrites it in
@@ -58,7 +69,11 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
   always` and change nothing else: other keys, comments, quoting, line endings (CRLF stays CRLF) and
   a leading byte order mark all stay. The page is rewritten in place, so it keeps its mode and
   creation time.
-- `openwaggle: never` keeps a page out of Memory entirely, even in a header that doesn't parse.
+- `openwaggle: never` keeps a page out of Memory entirely, and fails closed: `never` in any letter
+  case and with spaces around it, under the key in any letter case, or in a list. A header that
+  doesn't parse as properties but names `openwaggle` and `never`, and a header with no closing
+  fence that has a line naming both, leave the page out too. A page that only mentions them in its
+  text is read. Pin and Unpin refuse a page that says `never` by the time they write.
 
 ## Why the keys are short and flat
 
