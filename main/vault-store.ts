@@ -24,6 +24,7 @@ import {
   nameOf,
   PageExistsError,
   pageStat,
+  readPageFile,
   readPageToRewrite,
   removePageFile,
   writePageFile,
@@ -206,8 +207,32 @@ async function writeAgentPage(
   const folder = folderOf(path)
   const freed = [existing, ...inFolder(replaced, folder)]
   const target = await writeNamedPage(context.root, folder, note.text, content, freed)
-  if (foldPath(target) !== foldPath(path)) await removeAgentPage(context.root, existing, SAVING)
+  if (foldPath(target) !== foldPath(path)) {
+    await removeOldPage(context.root, existing, target, content, replaced)
+  }
   return target
+}
+
+/**
+ * Removes the note's old page `old` once its new page `written` is in place. When the person changed
+ * the old page meanwhile, the save fails with that page kept, and `written` is removed again so the
+ * two never share the note's ID, unless it took the page of a note in `replaced`.
+ */
+async function removeOldPage(
+  root: string,
+  old: VaultNote,
+  written: string,
+  content: string,
+  replaced: readonly VaultNote[],
+) {
+  try {
+    await removeAgentPage(root, old, SAVING)
+  } catch (error) {
+    const overReplaced = replaced.some((held) => foldPath(held.page.path) === foldPath(written))
+    const undo = !overReplaced && (await readPageFile(root, written).catch(() => null)) === content
+    if (undo) await removePageFile(root, written).catch(() => false)
+    throw error
+  }
 }
 
 /** What a save wrote: the page, the IDs it replaced, and every page it touched. */
@@ -264,11 +289,14 @@ export async function saveAgentNote(
     await agentPageNow(context.root, held, SAVING)
   }
   const written = await writeAgentPage(context, note, existing, replaced)
-  const removed = await removeReplaced(context.root, replaced, written)
   for (const old of moved) {
-    if (foldPath(old.page.path) !== foldPath(written))
-      await removeAgentPage(context.root, old, SAVING)
+    if (foldPath(old.page.path) === foldPath(written)) continue
+    // Before the replaced pages go, so a move that fails loses none of them. Only a page this
+    // save created is removed again: one the note already had here stays.
+    const content = existing === undefined ? serializeAgentPage(note) : ''
+    await removeOldPage(context.root, old, written, content, replaced)
   }
+  const removed = await removeReplaced(context.root, replaced, written)
   const outcome: SaveOutcome = {
     path: written,
     replaced: removed.map((held) => held.note.id),

@@ -218,7 +218,7 @@ describe('a page that changes between the walk and the write', () => {
       true,
     ],
   ])(
-    'keeps the old page of %s when it changed after the new page was written, and fails',
+    'keeps the old page of %s when it changed after the new page was written, and removes the new one',
     async (_case, agentFolder, text, written, moves) => {
       const vault = await quietVault()
       await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
@@ -232,9 +232,33 @@ describe('a page that changes between the walk and the write', () => {
         saveAgentNote(target, writeNote({ id: 'n_1', text }), [], moves ? held : undefined),
       ).rejects.toThrow(`${TEA} changed while OpenWaggle was saving a note`)
       expect(await vault.read(TEA)).toBe(edited)
-      expect(await vault.exists(written)).toBe(true)
+      expect(await vault.exists(written)).toBe(false)
+      // With one page carrying the ID, trying again works.
+      await vault.save(writeNote({ id: 'n_1', text: 'Prefers coffee' }))
+      expect(await vault.pages()).toEqual(['OpenWaggle/Prefers coffee.md'])
     },
   )
+
+  it('removes no replaced page when the page a note moves from changed after the write', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.save(writeNote({ id: 'n_2', text: 'Likes milk' }))
+    const store = await storeAsWalked(vault)
+    const held = store.notes.find((note) => note.note.id === 'n_1')
+    const target = {
+      ...store,
+      agentFolder: 'OpenWaggle/Projects/app',
+      notes: store.notes.filter((note) => note.note.id === 'n_2'),
+    }
+    const edited = `${await vault.read(TEA)}\nMine.\n`
+    afterNextNewPage(() => writeFile(vault.file(TEA), edited))
+
+    await expect(
+      saveAgentNote(target, writeNote({ id: 'n_1', text: 'Prefers tea' }), ['n_2'], held),
+    ).rejects.toThrow('changed while OpenWaggle was saving a note')
+    expect(await vault.pages()).toEqual(['OpenWaggle/Likes milk.md', TEA])
+    expect(await vault.read(TEA)).toBe(edited)
+  })
 
   it('refuses to pin a page of the person that is now marked never', async () => {
     const vault = await quietVault()
