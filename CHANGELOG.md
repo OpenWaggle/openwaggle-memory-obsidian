@@ -3,15 +3,16 @@
 ## 0.1.0
 
 The first release. Obsidian Vault Memory lets OpenWaggle's Memory use the Obsidian vault you
-already have. Turn on **Obsidian vault** in Settings > Memory and choose your vault's folder.
+already have. Turn on **Obsidian vault** in Settings > Memory and choose your vault's folder. A
+folder without Obsidian's own `.obsidian` folder is refused.
 
 ### What it does
 
 - **The agent can search your whole vault.** `search_notes` finds any Markdown page by its words
   and, once OpenWaggle's local model is ready, by its meaning, in any language. A result shows the
   page's title and the part of the page that matched.
-- **Pinned pages are there at the start of every Session,** by their titles in the current
-  OpenWaggle; the agent finds their text with `search_notes`. Click **Pin** on a page in Settings >
+- **Pinned pages are there at the start of every Session,** with their first 4,000 characters.
+  OpenWaggle 1.0.0-beta.58 and earlier load only their titles. Click **Pin** on a page in Settings >
   Memory, or add `openwaggle: always` to its front matter. **Pin** adds that one line and
   **Unpin** removes it, changing nothing else on the page. When a page's front matter is written
   in a form that can't be changed one line at a time, such as `{title: x}`, they say so and leave

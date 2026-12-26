@@ -6,9 +6,9 @@ which you turn on in **Settings > Memory**.
 
 - Every Markdown page of the vault can be found with `search_notes`. A result is the page's title
   and the passage that matched.
-- Pages marked `openwaggle: always` are listed at the start of every Session: the current OpenWaggle
-  loads their titles, and the agent finds their text with `search_notes`. **Pin** and **Unpin** in
-  Settings > Memory set or clear that mark.
+- Pages marked `openwaggle: always` load at the start of every Session with their text. OpenWaggle
+  1.0.0-beta.58 and earlier load only their titles (see [Known limits](#known-limits)). **Pin** and
+  **Unpin** in Settings > Memory set or clear that mark.
 - The agent writes, corrects and removes only its own pages, in an `OpenWaggle/` folder at the top
   of the vault. Your pages are read-only to it.
 - OpenWaggle reads the files directly, so Obsidian doesn't need to be running, and no Obsidian
@@ -58,7 +58,9 @@ the folder, so after an edit, build again and click **Refresh**.
 
 1. Open **Settings > Memory** and turn on **Obsidian vault**. Its settings show below it.
 2. Under **Vault folder**, click **Choose…** and pick your vault's folder, or enter its full path,
-   such as `/Users/you/Documents/My Vault`.
+   such as `/Users/you/Documents/My Vault`. Pick the vault's top folder, the one that holds
+   Obsidian's hidden `.obsidian` folder. Any other folder is refused, so a folder picked by mistake
+   is neither read nor written.
 3. Optionally, change the folder the agent writes in (`OpenWaggle` by default), and list the
    folders Memory leaves out, one per line, by their path in the vault (`Journal/2025`) or their
    full path. The agent's folder can't be hidden (a name starting with `.`) or a symbolic link, or
@@ -72,7 +74,7 @@ the folder, so after an edit, build again and click **Refresh**.
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `openwaggle` | `always` | The page loads at the start of every Session. The current OpenWaggle loads its title only (see [Known limits](#known-limits)). Pin and Unpin in Settings set and clear it, changing only this line. |
+| `openwaggle` | `always` | The page loads at the start of every Session (see [Known limits](#known-limits) for how much of it). Pin and Unpin in Settings set and clear it, changing only this line. |
 | `openwaggle` | `never` | The page is never read, searched or loaded. |
 
 `never` counts in any letter case and with spaces around it, under the key in any letter case
@@ -234,9 +236,11 @@ asks you before the agent saves a note.
 
 ## Known limits
 
-- **A pinned page loads by its title only.** The provider gives OpenWaggle a pinned page's title and
-  text, but the current OpenWaggle puts only the title at the start of a Session. The agent reads the
-  text when it searches for the page. The agent's own notes load whole, without their details.
+- **A pinned page loads its first 4,000 characters.** That is the most OpenWaggle keeps of a note's
+  details. The agent finds the rest with `search_notes`. The text counts toward the
+  **Always-loaded limit** in Settings > Memory, and a page that doesn't fit is left out, so raise the
+  limit if you pin long pages. OpenWaggle 1.0.0-beta.58 and earlier load only the page's title. The
+  agent's own notes load as one line, without their details.
 - **OpenWaggle doesn't show why a change was refused.** When the extension refuses a pin, a correction
   or a removal, it gives the reason and names the pages, but the current OpenWaggle shows only
   "Nothing changed: Obsidian vault could not …". The reason is in OpenWaggle's log. The usual causes
@@ -276,8 +280,10 @@ asks you before the agent saves a note.
   drives and FAT-formatted disks can't link a finished temporary file into place, so the agent's
   new page is created at its name and then written. Obsidian or a sync tool may see it empty for a
   moment, and a crash in between leaves it empty or cut short.
-- **The vault is never created.** A vault folder that is missing or unreadable makes the provider
-  unavailable until it is back.
+- **The vault is never created.** A vault folder that is missing or unreadable, or that has no
+  `.obsidian` folder, makes the provider unavailable until that is put right. Obsidian makes
+  `.obsidian` when it first opens a folder as a vault. If you changed **Override config folder** in
+  Obsidian and removed `.obsidian`, the vault is refused too.
 
 ## Building
 
