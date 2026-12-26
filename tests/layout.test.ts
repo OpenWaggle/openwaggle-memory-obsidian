@@ -171,6 +171,14 @@ describe('the settings form', () => {
     })
   })
 
+  it("reads a full path as the agent's folder only inside the vault", () => {
+    expect(form({ agentFolder: '/Users/ana/My Vault/Memory' })).toMatchObject({
+      ok: true,
+      settings: { agentFolder: 'Memory' },
+    })
+    expect(form({ agentFolder: '/Users/ana/Memory' })).toMatchObject({ ok: false })
+  })
+
   it('reads a full Windows path inside the vault as its path in the vault', () => {
     expect(
       formSettings({

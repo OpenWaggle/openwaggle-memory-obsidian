@@ -55,10 +55,10 @@ function partsOf(text: string) {
 }
 
 /**
- * A line of "Folders left out" as a folder inside the vault: as typed, or a full path into the
+ * A line of "Folders left out", or the agent's folder, as a folder inside the vault: as typed, or a full path into the
  * vault at `vaultPath` as its path in the vault. Null for anything else, any other full path too.
  */
-export function excludedFolderOf(line: string, vaultPath: string) {
+export function folderInVaultOf(line: string, vaultPath: string) {
   if (!FULL_PATH.test(line.trim())) return vaultFolder(line)
   if (!FULL_PATH.test(vaultPath.trim())) return null
   const root = partsOf(vaultPath)
@@ -89,10 +89,10 @@ function formProblem(form: SettingsForm, agent: string | null, lines: readonly s
   if (agent !== null && isHidden(agent)) {
     return 'The agent’s folder cannot be hidden (a name starting with “.”): Memory never reads hidden folders, so the agent could not read its notes back.'
   }
-  const wrong = lines.filter((line) => excludedFolderOf(line, vaultPath) === null)
+  const wrong = lines.filter((line) => folderInVaultOf(line, vaultPath) === null)
   if (wrong.length > 0) return `Not folders inside the vault: ${wrong.join(', ')}.`
   const agentFolder = agent ?? DEFAULT_AGENT_FOLDER
-  const kept = lines.filter((line) => keptIn(agentFolder, excludedFolderOf(line, vaultPath) ?? ''))
+  const kept = lines.filter((line) => keptIn(agentFolder, folderInVaultOf(line, vaultPath) ?? ''))
   if (kept.length > 0) {
     return `${kept.join(', ')} cannot be left out: the agent keeps its notes in ${agentFolder} and project notes in ${projectsRootOf(agentFolder)}. Leave out other folders inside ${agentFolder} instead.`
   }
@@ -101,7 +101,8 @@ function formProblem(form: SettingsForm, agent: string | null, lines: readonly s
 
 /** The settings the form describes, or why they cannot be saved. */
 export function formSettings(form: SettingsForm) {
-  const agent = form.agentFolder.trim() === '' ? null : vaultFolder(form.agentFolder)
+  const agent =
+    form.agentFolder.trim() === '' ? null : folderInVaultOf(form.agentFolder, form.vaultPath)
   const lines = form.excludedFolders
     .split('\n')
     .map((line) => line.trim())
@@ -111,7 +112,7 @@ export function formSettings(form: SettingsForm) {
   const settings = settingsOf({
     vaultPath: form.vaultPath,
     agentFolder: agent ?? '',
-    excludedFolders: lines.map((line) => excludedFolderOf(line, form.vaultPath)),
+    excludedFolders: lines.map((line) => folderInVaultOf(line, form.vaultPath)),
   })
   return { ok: true, settings } as const
 }
