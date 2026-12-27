@@ -152,7 +152,10 @@ describe("the agent's own pages (decision 24)", () => {
     await mkdir(vault.file('OpenWaggle/Drinks'))
     await rename(vault.file('OpenWaggle/Prefers tea.md'), vault.file('OpenWaggle/Drinks/Tea.md'))
     const page = await vault.read('OpenWaggle/Drinks/Tea.md')
-    await vault.write('OpenWaggle/Drinks/Tea.md', page.replace('---\n', '---\ntags: [drinks]\n'))
+    await vault.write(
+      'OpenWaggle/Drinks/Tea.md',
+      page.replace('---\n', '---\ntags: [drinks]\nmemory-environment: env-home\n'),
+    )
 
     const saved = await vault.save(writeNote({ id: 'n_2', text: 'Prefers coffee' }), {
       replaces: ['n_1'],
@@ -163,6 +166,8 @@ describe("the agent's own pages (decision 24)", () => {
     const corrected = await vault.read('OpenWaggle/Drinks/Tea.md')
     expect(corrected).toContain('tags: [drinks]')
     expect(corrected).toContain('memory-id: n_2')
+    // Where the old note was saved says nothing of the new one.
+    expect(corrected).not.toContain('memory-environment')
     expect(corrected).not.toContain('Earl Grey')
   })
 

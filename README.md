@@ -250,7 +250,7 @@ asks you before the agent saves a note.
   changed one line at a time.
 - **Two OpenWaggle processes correcting the same agent page at once.** OpenWaggle may run the
   provider both in the app and in its Session Host. Writes are serialized within one process, two
-  new pages never overwrite each other (a new page is made only when its name is free), and a pin
+  new pages never overwrite each other (a new page takes its name first, and only a free one), and a pin
   in one process is never undone by the other (a backup younger than 30 seconds is left alone, and
   a pin is refused while another write to the same page has not settled). Each write also reads
   the page again right before it changes it. But if both processes correct or remove the *same
@@ -267,7 +267,9 @@ asks you before the agent saves a note.
   agent replaces, renames or removes one of its pages, the page's size and modification time are
   checked again, and the write is refused if they changed, but an edit saved between that check
   and the write (a few milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync
-  tool's history, are the way back.
+  tool's history, are the way back. If you change a page in the instant the agent renames it onto a page it
+  also replaces, the save fails with the replaced note already gone and both pages carrying one
+  `memory-id`; delete one of them.
 - **A very large vault can miss the first Session.** The first index reads every page of the
   vault. OpenWaggle starts building it when the extension starts, but on a very large vault a
   Session that starts before it is done gets neither the pinned pages nor search results, since
@@ -279,8 +281,11 @@ asks you before the agent saves a note.
   changed within 10 seconds of the pin. If you emptied the page, or cut it to such a start, in
   those seconds, your change is undone.
 - **A new page can appear empty for an instant.** The agent takes the page's name with an empty file,
-  so it never overwrites a page of yours, and puts the finished page in its place at once. A crash
-  between the two leaves an empty page you can delete.
+  so it never replaces a page you have, and puts the finished page in its place at once. Text
+  another program, such as a template plugin, writes into the empty page in that instant can be
+  overwritten. On Windows it takes up to about a second while a virus scanner or a sync tool has the
+  new file open. If the page still can't be put in place, or OpenWaggle crashes at that moment, an
+  empty page can stay behind; delete it.
 - **The vault is never created.** A vault folder that is missing or unreadable, or that has no
   `.obsidian` folder, makes the provider unavailable until that is put right. Obsidian makes
   `.obsidian` when it first opens a folder as a vault. If you changed **Override config folder** in

@@ -22,6 +22,10 @@ async function newVault() {
   return vault
 }
 
+function heldOpen() {
+  return Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+}
+
 afterEach(async () => {
   vaultFileSystem.rename = realRename
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
@@ -54,13 +58,30 @@ describe('a new page', () => {
   it('keeps what somebody wrote to it before it was in place', async () => {
     const vault = await newVault()
     vaultFileSystem.rename = async (_from, to) => {
+      vaultFileSystem.rename = realRename
       await writeFile(to, 'Typed by the person.')
-      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+      throw heldOpen()
     }
 
-    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow('EPERM')
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
 
     expect(await vault.read(TEA)).toBe('Typed by the person.')
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers tea 2.md', TEA])
+  })
+
+  it('is put in place once another program lets go of it, as on Windows', async () => {
+    const vault = await newVault()
+    let refusals = 2
+    vaultFileSystem.rename = async (from, to) => {
+      refusals -= 1
+      if (refusals >= 0) throw heldOpen()
+      await realRename(from, to)
+    }
+
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+
+    expect(await vault.pages()).toEqual([TEA])
+    expect(await vault.read(TEA)).toContain('Prefers tea\n')
   })
 
   // On macOS a page made through a hard link reports no change when it is removed, so Obsidian

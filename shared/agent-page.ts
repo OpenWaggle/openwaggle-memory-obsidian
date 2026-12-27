@@ -154,13 +154,17 @@ function environmentOf(header: unknown) {
 
 /**
  * The agent's page after `note` replaced the one it held, in this layout whichever it had: the
- * earlier layout's keys go, and every key the person or Obsidian added stays as written.
+ * earlier layout's keys go, and every key the person or Obsidian added stays as written. The
+ * environment stays only for the same note, since it says where that one was saved.
  */
 export function rewriteAgentPage(content: string, note: AgentNote) {
   const parts = splitFrontmatter(content)
   const parsed = parts === null ? null : frontmatterValue(parts.yaml)
   if (parts === null || parsed === null || !parsed.ok) return serializeAgentPage(note)
-  const environment = environmentOf(parsed.value)
+  const holdsNote = [AGENT_PAGE_ID, EARLIER_AGENT_PAGE_ID].some(
+    (key) => propertyOf(parsed.value, key) === note.id,
+  )
+  const environment = holdsNote ? environmentOf(parsed.value) : undefined
   const edits: FrontmatterEdit[] = [
     ...EARLIER_KEYS.map((key) => textEdit(key, undefined)),
     textEdit(AGENT_PAGE_ID, note.id),

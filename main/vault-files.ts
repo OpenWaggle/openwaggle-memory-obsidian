@@ -8,8 +8,8 @@
  * vault is read, and a page is read only when its folder really lies inside the vault. Writes and
  * removals touch only regular files reached through real folders inside the vault, and a write
  * goes into no folder that is, or lies under, a symbolic link. A write goes to a hidden temporary
- * file that is renamed into place, for a new page over an empty one created exclusively, so no
- * page is ever overwritten (`placeNewPage`). A hard link is a regular file, read and written like
+ * file that is renamed into place, for a new page over an empty one created exclusively
+ * (`placeNewPage`). A hard link is a regular file, read and written like
  * any page.
  */
 import { randomUUID } from 'node:crypto'
@@ -27,11 +27,17 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
 import { isPageFile } from '../shared/page-names.ts'
 
 /** The call that puts a new page in place, which tests replace to act right before or after it. */
 export const vaultFileSystem = { rename }
+
+/** What a rename answers on Windows while another program has the file open. */
+const HELD_OPEN = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const RENAME_ATTEMPTS = 6
+const RENAME_WAIT_MS = 60
 
 /** The folder Obsidian makes in a vault when it first opens it. */
 const OBSIDIAN_FOLDER = '.obsidian'
@@ -339,7 +345,8 @@ function nameOf(pagePath: string) {
  * Puts a new page's finished `temporary` file at `target`. An exclusive create takes the name
  * first, so it fails with `PageExistsError` when another write (from another OpenWaggle process,
  * or the person) has it, and the finished file is renamed over that empty page at once. A page
- * somebody wrote to in between is theirs and stays. A hard link would take the name in one step,
+ * found written to by then is theirs and stays; Node has no rename that refuses to replace, so
+ * text written between that look and the rename, well under a millisecond, is overwritten. A hard link would take the name in one step,
  * but macOS never reports the removal of a page made that way under its own name, so Obsidian and
  * sync tools would keep showing a page that is gone.
  */
@@ -350,11 +357,27 @@ async function placeNewPage(temporary: string, target: string, pagePath: string)
   })
   await file.close()
   try {
-    if (!(await isEmptyFile(target))) throw new PageExistsError(pagePath)
-    await vaultFileSystem.rename(temporary, target)
+    await renameOverEmptyPage(temporary, target, pagePath)
   } catch (error) {
     if (await isEmptyFile(target)) await rm(target, { force: true }).catch(() => undefined)
     throw error
+  }
+}
+
+/**
+ * On Windows a rename fails while a virus scanner, a sync tool or Obsidian has the new file open,
+ * so it is tried again for about a second, each time only over a page that is still empty.
+ */
+async function renameOverEmptyPage(temporary: string, target: string, pagePath: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    if (!(await isEmptyFile(target))) throw new PageExistsError(pagePath)
+    try {
+      await vaultFileSystem.rename(temporary, target)
+      return
+    } catch (error) {
+      if (!HELD_OPEN.has(codeOf(error) ?? '') || attempt >= RENAME_ATTEMPTS) throw error
+      await sleep(RENAME_WAIT_MS * attempt)
+    }
   }
 }
 
