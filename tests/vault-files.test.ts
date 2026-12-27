@@ -1,60 +1,88 @@
-/** Writing pages on a file system without hard links (exFAT, FAT, some network and cloud mounts). */
+/** New pages: put in place whole, never over another page, and watched under their own name. */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { realpath } from 'node:fs/promises'
-import { PageExistsError, vaultFileSystem, writePageFile } from '../main/vault-files.ts'
+import { watch } from 'node:fs'
+import { realpath, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import {
+  PageExistsError,
+  removePageFile,
+  vaultFileSystem,
+  writePageFile,
+} from '../main/vault-files.ts'
 import { type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
-const realLink = vaultFileSystem.link
+const TEA = 'OpenWaggle/Prefers tea.md'
+const realRename = vaultFileSystem.rename
 const vaults: TestVault[] = []
 
-async function vaultWithoutHardLinks(code: string) {
-  vaultFileSystem.link = async () => {
-    throw Object.assign(new Error(`${code}: operation not permitted, link`), { code })
-  }
+async function newVault() {
   const vault = await testVault()
   vaults.push(vault)
   return vault
 }
 
 afterEach(async () => {
-  vaultFileSystem.link = realLink
+  vaultFileSystem.rename = realRename
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
 })
 
-describe('new pages on a file system without hard links', () => {
-  it.each(['EPERM', 'ENOTSUP', 'EXDEV'])(
-    'are created exclusively when link fails with %s, leaving no temporary file',
-    async (code) => {
-      const vault = await vaultWithoutHardLinks(code)
-
-      await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
-      await vault.save(writeNote({ id: 'n_2', text: 'Prefers tea' }))
-
-      expect(await vault.pages()).toEqual([
-        'OpenWaggle/Prefers tea 2.md',
-        'OpenWaggle/Prefers tea.md',
-      ])
-      expect(await vault.read('OpenWaggle/Prefers tea.md')).toContain('Prefers tea\n\nEarl Grey.\n')
-      expect((await vault.list()).map((note) => note.id).toSorted()).toEqual(['n_1', 'n_2'])
-    },
-  )
-
-  it('never overwrite a page that took the name first', async () => {
-    const vault = await vaultWithoutHardLinks('EPERM')
-    await vault.write('OpenWaggle/Prefers tea.md', 'Written by the person.')
+describe('a new page', () => {
+  it('never overwrites a page that took the name first', async () => {
+    const vault = await newVault()
+    await vault.write(TEA, 'Written by the person.')
 
     await expect(
-      writePageFile(await realpath(vault.vault), 'OpenWaggle/Prefers tea.md', 'New', 'create'),
+      writePageFile(await realpath(vault.vault), TEA, 'New', 'create'),
     ).rejects.toBeInstanceOf(PageExistsError)
 
-    expect(await vault.read('OpenWaggle/Prefers tea.md')).toBe('Written by the person.')
-    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers tea.md'])
+    expect(await vault.read(TEA)).toBe('Written by the person.')
+    expect(await vault.pages()).toEqual([TEA])
   })
 
-  it('still fail on any other link error', async () => {
-    const vault = await vaultWithoutHardLinks('EIO')
+  it('leaves neither an empty page nor a temporary file when it cannot be put in place', async () => {
+    const vault = await newVault()
+    vaultFileSystem.rename = async () => {
+      throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })
+    }
 
     await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow('EIO')
+
     expect(await vault.pages()).toEqual([])
+  })
+
+  it('keeps what somebody wrote to it before it was in place', async () => {
+    const vault = await newVault()
+    vaultFileSystem.rename = async (_from, to) => {
+      await writeFile(to, 'Typed by the person.')
+      throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' })
+    }
+
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow('EPERM')
+
+    expect(await vault.read(TEA)).toBe('Typed by the person.')
+  })
+
+  // On macOS a page made through a hard link reports no change when it is removed, so Obsidian
+  // kept showing pages OpenWaggle had deleted.
+  it('reports its removal under its own name to a watcher', async () => {
+    const vault = await newVault()
+    const root = await realpath(vault.vault)
+    await writePageFile(root, TEA, 'Tea', 'create')
+    await sleep(500)
+    const changed = new Set<string>()
+    const watcher = watch(root, { recursive: true }, (_event, file) => {
+      if (file !== null) changed.add(file.split(path.sep).join('/'))
+    })
+    try {
+      await sleep(300)
+      changed.clear()
+      await removePageFile(root, TEA)
+      for (let tries = 0; tries < 50 && !changed.has(TEA); tries += 1) await sleep(100)
+      expect([...changed]).toContain(TEA)
+    } finally {
+      watcher.close()
+      await rm(path.join(root, TEA), { force: true })
+    }
   })
 })

@@ -25,9 +25,9 @@ import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './suppor
 const QUIET_WATCH: WatchVault = () => ({ close: () => {} })
 const PROJECT: MemoryProviderScope = { kind: 'project', projectPath: '/code/app' }
 const TEA = 'OpenWaggle/Prefers tea.md'
-/** Obsidian's Make a copy; it sorts before the page it copied. */
+/** The name Obsidian's Make a copy gives. */
 const COPY = 'OpenWaggle/Prefers tea 1.md'
-const realLink = vaultFileSystem.link
+const realRename = vaultFileSystem.rename
 const vaults: TestVault[] = []
 
 async function quietVault() {
@@ -37,7 +37,7 @@ async function quietVault() {
 }
 
 afterEach(async () => {
-  vaultFileSystem.link = realLink
+  vaultFileSystem.rename = realRename
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
 })
 
@@ -56,11 +56,11 @@ async function storeAsWalked(vault: TestVault, scope: MemoryProviderScope = PERS
   return context
 }
 
-/** Runs `change` right after the next new page is linked into place, as a person's edit then. */
+/** Runs `change` right after the next new page is put in place, as a person's edit then. */
 function afterNextNewPage(change: () => Promise<void>) {
-  vaultFileSystem.link = async (from, to) => {
-    vaultFileSystem.link = realLink
-    await realLink(from, to)
+  vaultFileSystem.rename = async (from, to) => {
+    vaultFileSystem.rename = realRename
+    await realRename(from, to)
     await change()
   }
 }
@@ -289,12 +289,11 @@ async function copied(extra = '') {
 }
 
 describe('two pages with one note ID, as Make a copy or a sync conflict leaves', () => {
-  it('lists the first by path as the note and the other as the person’s page', async () => {
+  it('lists the page as the note and its copy as the person’s page', async () => {
     const { vault } = await copied()
-    // The copy sorts first, so it carries the note.
     expect((await vault.list()).map((note) => [note.id, note.readOnly ?? false])).toEqual([
       ['n_1', false],
-      [TEA, true],
+      [COPY, true],
     ])
   })
 
@@ -333,7 +332,7 @@ describe('two pages with one note ID, as Make a copy or a sync conflict leaves',
     const original = await vault.read(TEA)
 
     await expect(write(vault)).rejects.toThrow(
-      `${COPY}, ${TEA} all carry the note ID n_1, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it`,
+      `${TEA}, ${COPY} all carry the note ID n_1, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it`,
     )
     expect(await vault.pages()).toEqual([COPY, TEA])
     expect(await vault.read(TEA)).toBe(original)

@@ -127,7 +127,8 @@ added stays. When the agent replaces one note with another and you change the ol
 moment between, the old page stays.
 
 When two pages in the agent's folder carry the same `memory-id`, as Obsidian's **Make a copy** and
-a sync tool's conflict copies do, the first by path reads as the note and the other as your page.
+a sync tool's conflict copies do, the page itself reads as the note and the copy as your page (`Tea.md`
+comes before `Tea 1.md`; for copies in different folders, the first by path is the note).
 Until one of them is gone, the agent refuses to correct, replace, remove, move or pin that note,
 and says which pages carry it: delete one of them, or remove `memory-id` from it, in Obsidian. A
 retired page (`status`) counts too.
@@ -139,7 +140,8 @@ rewrites them in the layout above.
 The agent names its pages after the note (`OpenWaggle/Answers in Spanish.md`). Characters a file
 name or an Obsidian link can't hold are removed, the name is cut at about 60 characters, and a
 number follows it when another page has the name. A correction replaces the page, and renames it
-when it still has the name the agent gave it.
+when it still has the name the agent gave it. A page you renamed or moved inside the agent's folder
+keeps its name and folder, and the keys you added. A note that merges several gets a new page.
 
 ### On your pages
 
@@ -276,10 +278,9 @@ asks you before the agent saves a note.
   page is empty or holds the start of what the pin or the put-back was writing, and was last
   changed within 10 seconds of the pin. If you emptied the page, or cut it to such a start, in
   those seconds, your change is undone.
-- **On a file system without hard links, a new page can briefly appear empty.** Some network
-  drives and FAT-formatted disks can't link a finished temporary file into place, so the agent's
-  new page is created at its name and then written. Obsidian or a sync tool may see it empty for a
-  moment, and a crash in between leaves it empty or cut short.
+- **A new page can appear empty for an instant.** The agent takes the page's name with an empty file,
+  so it never overwrites a page of yours, and puts the finished page in its place at once. A crash
+  between the two leaves an empty page you can delete.
 - **The vault is never created.** A vault folder that is missing or unreadable, or that has no
   `.obsidian` folder, makes the provider unavailable until that is put right. Obsidian makes
   `.obsidian` when it first opens a folder as a vault. If you changed **Override config folder** in

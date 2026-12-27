@@ -22,8 +22,8 @@ folder without Obsidian's own `.obsidian` folder is refused.
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages
   inside the folder, and they stay the agent's. Your other pages are read-only to the agent.
 - **An edit you make while the agent writes wins.** The agent reads its page again right before it
-  changes it, and leaves alone a page you changed since. A correction replaces the page's text, as
-  it always does. If you copy one of its pages in Obsidian (or a sync tool makes a
+  changes it, and leaves alone a page you changed since. A correction replaces the page's text, and
+  keeps the folder, the name and the properties you gave it. If you copy one of its pages in Obsidian (or a sync tool makes a
   conflict copy), it refuses to change that note and tells you which pages carry its ID.
 - **Each project gets its own folder,** `OpenWaggle/Projects/<project>/`. A project's Sessions see
   your vault and that folder, and never another project's notes. This takes an OpenWaggle that
@@ -65,6 +65,5 @@ passage that matched, but not from file and folder names.
   earlier text back.
 - On a very large vault, the first Session can start before the first index is built, without
   the pinned pages or search.
-- On a file system without hard links, a new page can briefly appear empty, or stay cut short
-  after a crash.
+- A new page can appear empty for an instant, or stay empty after a crash at that moment.
 - See the README for the full list.

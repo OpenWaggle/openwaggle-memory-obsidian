@@ -8,14 +8,13 @@
  * vault is read, and a page is read only when its folder really lies inside the vault. Writes and
  * removals touch only regular files reached through real folders inside the vault, and a write
  * goes into no folder that is, or lies under, a symbolic link. A write goes to a hidden temporary
- * file that is renamed (or linked) into place. On a file system without hard links (exFAT, FAT,
- * some network and cloud mounts) a new page is made with an exclusive create instead, which never
- * overwrites a page either. A hard link is a regular file, read and written like any page.
+ * file that is renamed into place, for a new page over an empty one created exclusively, so no
+ * page is ever overwritten (`placeNewPage`). A hard link is a regular file, read and written like
+ * any page.
  */
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import {
-  link,
   lstat,
   mkdir,
   open,
@@ -31,11 +30,8 @@ import path from 'node:path'
 import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
 import { isPageFile } from '../shared/page-names.ts'
 
-/** File system calls tests replace, to act as a file system without hard links. */
-export const vaultFileSystem = { link }
-
-/** What `link` answers on a file system that has no hard links. */
-const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'])
+/** The call that puts a new page in place, which tests replace to act right before or after it. */
+export const vaultFileSystem = { rename }
 
 /** The folder Obsidian makes in a vault when it first opens it. */
 const OBSIDIAN_FOLDER = '.obsidian'
@@ -340,30 +336,36 @@ function nameOf(pagePath: string) {
 }
 
 /**
- * Makes a new page with an exclusive create, for a file system without hard links: fails with
- * `PageExistsError` when the name is taken, and removes what it made when the write fails.
+ * Puts a new page's finished `temporary` file at `target`. An exclusive create takes the name
+ * first, so it fails with `PageExistsError` when another write (from another OpenWaggle process,
+ * or the person) has it, and the finished file is renamed over that empty page at once. A page
+ * somebody wrote to in between is theirs and stays. A hard link would take the name in one step,
+ * but macOS never reports the removal of a page made that way under its own name, so Obsidian and
+ * sync tools would keep showing a page that is gone.
  */
-async function createExclusively(target: string, pagePath: string, content: string) {
+async function placeNewPage(temporary: string, target: string, pagePath: string) {
   const file = await open(target, 'wx').catch((error: unknown) => {
     if (codeOf(error) === 'EEXIST') throw new PageExistsError(pagePath)
     throw error
   })
+  await file.close()
   try {
-    await file.writeFile(content, 'utf8')
-    await file.sync()
-    await file.close()
+    if (!(await isEmptyFile(target))) throw new PageExistsError(pagePath)
+    await vaultFileSystem.rename(temporary, target)
   } catch (error) {
-    await file.close().catch(() => undefined)
-    await rm(target, { force: true }).catch(() => undefined)
+    if (await isEmptyFile(target)) await rm(target, { force: true }).catch(() => undefined)
     throw error
   }
 }
 
+async function isEmptyFile(file: string) {
+  const info = await lstat(file).catch(() => null)
+  return info !== null && info.isFile() && info.size === 0
+}
+
 /**
  * Writes a page through a hidden temporary file beside it, then puts it in place: renamed over the
- * page when `replace`, or linked to a new name, which fails with `PageExistsError` when another
- * write (from another OpenWaggle process, or the person) took the name first. Where the file
- * system has no hard links, a new page is created exclusively instead (`createExclusively`).
+ * page when `replace`, or under a new name no other page has (`placeNewPage`).
  */
 export async function writePageFile(
   root: string,
@@ -378,19 +380,8 @@ export async function writePageFile(
   const temporary = path.join(folder, `.${name}.${randomUUID()}.tmp`)
   try {
     await writeFile(temporary, content, { encoding: 'utf8', flush: true })
-    if (mode === 'replace') {
-      await rename(temporary, target)
-      return
-    }
-    const linked = await vaultFileSystem.link(temporary, target).then(
-      () => true,
-      (error: unknown) => {
-        if (codeOf(error) === 'EEXIST') throw new PageExistsError(pagePath)
-        if (NO_HARD_LINKS.has(codeOf(error) ?? '')) return false
-        throw error
-      },
-    )
-    if (!linked) await createExclusively(target, pagePath, content)
+    if (mode === 'replace') await rename(temporary, target)
+    else await placeNewPage(temporary, target, pagePath)
   } finally {
     await rm(temporary, { force: true }).catch(() => undefined)
   }

@@ -21,7 +21,8 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
   Windows or Linux are removed, and so are `# ^ [ ]`, which break an Obsidian link. The name is cut
   at about 60 characters, at a space where one is near, and a short number follows it on a clash
   (`Prefers tea 2.md`). A correction replaces the page and renames it while it still has the name
-  OpenWaggle gave it. A name the person chose stays.
+  OpenWaggle gave it. A name the person chose stays, and so do its folder and the keys they added,
+  also when the agent corrects it by saving a new note that replaces it.
 - **The header is flat, with short keys:**
 
   | Key | Written |
@@ -41,7 +42,8 @@ The behaviour of decision 24 stands. This repository now keeps the part about pa
   agent's folder (`OpenWaggle/` unless the person chose another). Renaming it, or moving it to
   another folder inside the agent's folder, keeps it the agent's. Moving it out makes it the
   person's page. When two pages carry one ID, as Obsidian's Make a copy or a sync tool's conflict
-  copy leaves them, the first by path keeps it and the other reads as the person's page. A
+  copy leaves them, the page keeps it and its copy (`Tea 1.md`) reads as the person's page; across
+  folders, the first by path keeps it. A
   correction, replacement, removal, move or pin of that ID is then refused before anything is
   written, naming both pages, until the person deletes one or removes `memory-id` from it. A
   retired page (`status`) counts.

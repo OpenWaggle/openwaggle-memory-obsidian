@@ -84,6 +84,15 @@ function byAge(left: VaultNote, right: VaultNote) {
   )
 }
 
+/**
+ * Pages by path without `.md`, so a page comes before the copies Obsidian and sync tools name after
+ * it (`Tea.md`, then `Tea 1.md`) and keeps its ID when two carry it.
+ */
+function byPagePath(left: string, right: string) {
+  const [first, second] = [left, right].map((page) => page.replace(/\.md$/iu, ''))
+  return (first ?? '').localeCompare(second ?? '') || left.localeCompare(right)
+}
+
 /** The set's notes, oldest first, leaving out agent pages OKF's `status` retires. */
 export function vaultNotes(
   pages: readonly IndexedPage[],
@@ -92,7 +101,7 @@ export function vaultNotes(
 ) {
   const held = pages
     .filter((page) => page.kind === 'page' && scopeHolds(context.layout, scope, page.path))
-    .toSorted((left, right) => left.path.localeCompare(right.path))
+    .toSorted((left, right) => byPagePath(left.path, right.path))
   const agentIds = new Set<string>()
   const notes: VaultNote[] = []
   for (const page of held) {
@@ -127,12 +136,7 @@ export function sharedNoteIds(
     byId.set(id, [...(byId.get(id) ?? []), page.path])
   }
   const shared = new Map<string, readonly string[]>()
-  for (const [id, paths] of byId)
-    if (paths.length > 1)
-      shared.set(
-        id,
-        paths.toSorted((a, b) => a.localeCompare(b)),
-      )
+  for (const [id, paths] of byId) if (paths.length > 1) shared.set(id, paths.toSorted(byPagePath))
   return shared
 }
 

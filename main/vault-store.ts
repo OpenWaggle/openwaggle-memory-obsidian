@@ -178,14 +178,17 @@ function inFolder(notes: readonly VaultNote[], folder: string) {
 
 /**
  * Writes the agent's note: its page rewritten in place, renamed when its text changed and the
- * page still has the name OpenWaggle gave it, or a new page. Returns the page's path.
+ * page still has the name OpenWaggle gave it, or a new page. A new note rewrites the page it has
+ * `takenOver` the same way. Returns the page's path.
  */
 async function writeAgentPage(
   context: StoreContext,
   note: AgentNote,
-  existing: VaultNote | undefined,
+  own: VaultNote | undefined,
+  takenOver: VaultNote | undefined,
   replaced: readonly VaultNote[],
 ) {
+  const existing = own ?? takenOver
   if (existing === undefined) {
     const freed = inFolder(replaced, context.agentFolder)
     return writeNamedPage(
@@ -207,7 +210,8 @@ async function writeAgentPage(
   const folder = folderOf(path)
   const freed = [existing, ...inFolder(replaced, folder)]
   const target = await writeNamedPage(context.root, folder, note.text, content, freed)
-  if (foldPath(target) !== foldPath(path)) {
+  // A replaced note's page goes with the others (`removeReplaced`), which keeps one that changed.
+  if (own !== undefined && foldPath(target) !== foldPath(path)) {
     await removeOldPage(context.root, existing, target, content, replaced)
   }
   return target
@@ -288,7 +292,11 @@ export async function saveAgentNote(
   for (const held of [...(existing === undefined ? [] : [existing]), ...replaced, ...moved]) {
     await agentPageNow(context.root, held, SAVING)
   }
-  const written = await writeAgentPage(context, note, existing, replaced)
+  // The agent corrects a note by saving another that replaces it, so the new one takes over its
+  // page: the folder, a name the person chose and the keys they added stay.
+  const corrects = existing === undefined && movedFrom === undefined && replaced.length === 1
+  const takenOver = corrects ? replaced[0] : undefined
+  const written = await writeAgentPage(context, note, existing, takenOver, replaced)
   for (const old of moved) {
     if (foldPath(old.page.path) === foldPath(written)) continue
     // Before the replaced pages go, so a move that fails loses none of them. Only a page this

@@ -146,6 +146,52 @@ describe("the agent's own pages (decision 24)", () => {
     expect((await vault.list()).map((note) => note.id)).toEqual(['n_2'])
   })
 
+  it('keeps the folder, name and keys the person gave a note the agent corrects by replacing it', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
+    await mkdir(vault.file('OpenWaggle/Drinks'))
+    await rename(vault.file('OpenWaggle/Prefers tea.md'), vault.file('OpenWaggle/Drinks/Tea.md'))
+    const page = await vault.read('OpenWaggle/Drinks/Tea.md')
+    await vault.write('OpenWaggle/Drinks/Tea.md', page.replace('---\n', '---\ntags: [drinks]\n'))
+
+    const saved = await vault.save(writeNote({ id: 'n_2', text: 'Prefers coffee' }), {
+      replaces: ['n_1'],
+    })
+
+    expect(saved.replaced).toEqual(['n_1'])
+    expect(await vault.pages()).toEqual(['OpenWaggle/Drinks/Tea.md'])
+    const corrected = await vault.read('OpenWaggle/Drinks/Tea.md')
+    expect(corrected).toContain('tags: [drinks]')
+    expect(corrected).toContain('memory-id: n_2')
+    expect(corrected).not.toContain('Earl Grey')
+  })
+
+  it('renames a replaced page in its folder while it has the name the agent gave it', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await mkdir(vault.file('OpenWaggle/Drinks'))
+    await rename(
+      vault.file('OpenWaggle/Prefers tea.md'),
+      vault.file('OpenWaggle/Drinks/Prefers tea.md'),
+    )
+
+    await vault.save(writeNote({ id: 'n_2', text: 'Prefers coffee' }), { replaces: ['n_1'] })
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Drinks/Prefers coffee.md'])
+  })
+
+  it('writes a note that merges several as a new page', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.save(writeNote({ id: 'n_2', text: 'Drinks it black' }))
+
+    await vault.save(writeNote({ id: 'n_3', text: 'Prefers black tea' }), {
+      replaces: ['n_1', 'n_2'],
+    })
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Prefers black tea.md'])
+  })
+
   it('removes only its own pages', async () => {
     const vault = await vaultWith()
     await vault.write('Travel.md', 'Window seat.')
