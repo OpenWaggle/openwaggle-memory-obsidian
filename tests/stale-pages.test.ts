@@ -239,6 +239,36 @@ describe('a page that changes between the walk and the write', () => {
     },
   )
 
+  it('never removes a page the note already had where it moves', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const here = 'OpenWaggle/Projects/app/Prefers tea.md'
+    await vault.write(here, await vault.read(TEA))
+    await vault.list()
+    const pages = await new VaultIndex(vault.db).readablePages()
+    const noteContext = { layout: vaultLayout(DEFAULT_SETTINGS), vaultName: 'My Vault' }
+    const personal = vaultNotes(pages, noteContext, PERSONAL).find((held) => held.page.path === TEA)
+    const own = personal && {
+      ...personal,
+      page: pages.find((page) => page.path === here) ?? personal.page,
+    }
+    const store = {
+      ...(await storeAsWalked(vault)),
+      agentFolder: 'OpenWaggle/Projects/app',
+      notes: own ? [own] : [],
+      shared: new Map(),
+    }
+    // Its page there is renamed for the new text; then the old page changes, so the move fails.
+    const edited = `${await vault.read(TEA)}\nMine.\n`
+    afterNextNewPage(() => writeFile(vault.file(TEA), edited))
+    await expect(
+      saveAgentNote(store, writeNote({ id: 'n_1', text: 'Prefers coffee' }), [], personal),
+    ).rejects.toThrow('changed while OpenWaggle was saving a note')
+
+    expect(await vault.pages()).toEqual(['OpenWaggle/Projects/app/Prefers coffee.md', TEA])
+    expect(await vault.read(TEA)).toBe(edited)
+  })
+
   it('removes no replaced page when the page a note moves from changed after the write', async () => {
     const vault = await quietVault()
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))

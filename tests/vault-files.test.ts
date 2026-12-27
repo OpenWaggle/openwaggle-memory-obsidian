@@ -84,6 +84,17 @@ describe('a new page', () => {
     expect(await vault.read(TEA)).toContain('Prefers tea\n')
   })
 
+  it('leaves nothing behind when the other program never lets go', async () => {
+    const vault = await newVault()
+    vaultFileSystem.rename = async () => {
+      throw heldOpen()
+    }
+
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow('EPERM')
+
+    expect(await vault.pages()).toEqual([])
+  })
+
   // On macOS a page made through a hard link reports no change when it is removed, so Obsidian
   // kept showing pages OpenWaggle had deleted.
   it('reports its removal under its own name to a watcher', async () => {
