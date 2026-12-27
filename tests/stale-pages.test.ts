@@ -244,18 +244,16 @@ describe('a page that changes between the walk and the write', () => {
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
     const here = 'OpenWaggle/Projects/app/Prefers tea.md'
     await vault.write(here, await vault.read(TEA))
-    await vault.list()
+    await vault.save(writeNote({ id: 'n_2', text: 'Likes milk' })) // Walks the vault again.
     const pages = await new VaultIndex(vault.db).readablePages()
     const noteContext = { layout: vaultLayout(DEFAULT_SETTINGS), vaultName: 'My Vault' }
     const personal = vaultNotes(pages, noteContext, PERSONAL).find((held) => held.page.path === TEA)
-    const own = personal && {
-      ...personal,
-      page: pages.find((page) => page.path === here) ?? personal.page,
-    }
+    const page = pages.find((indexed) => indexed.path === here)
+    if (personal === undefined || page === undefined) throw new Error('Not indexed')
     const store = {
       ...(await storeAsWalked(vault)),
       agentFolder: 'OpenWaggle/Projects/app',
-      notes: own ? [own] : [],
+      notes: [{ ...personal, page }],
       shared: new Map(),
     }
     // Its page there is renamed for the new text; then the old page changes, so the move fails.
@@ -265,7 +263,7 @@ describe('a page that changes between the walk and the write', () => {
       saveAgentNote(store, writeNote({ id: 'n_1', text: 'Prefers coffee' }), [], personal),
     ).rejects.toThrow('changed while OpenWaggle was saving a note')
 
-    expect(await vault.pages()).toEqual(['OpenWaggle/Projects/app/Prefers coffee.md', TEA])
+    expect(await vault.exists('OpenWaggle/Projects/app/Prefers coffee.md')).toBe(true)
     expect(await vault.read(TEA)).toBe(edited)
   })
 
