@@ -3,19 +3,18 @@
  */
 import { parseDocument } from 'yaml'
 
-const FENCE = '---'
+/** Fences may end in spaces or tabs, as an editor can leave them. */
+const HEADER_PATTERN = /^(?<open>---[ \t]*\r?\n)(?<yaml>[\s\S]*?)^(?<close>---[ \t]*(?:\r?\n|$))/m
 
-/** The YAML between the fences, ending in a newline, and the body after them; CRLF read as LF. */
-export function splitFrontmatter(content: string) {
-  const text = content.replace(/\r\n/g, '\n')
-  if (!text.startsWith(`${FENCE}\n`)) return null
-  const end = text.indexOf(`\n${FENCE}`, FENCE.length)
-  if (end === -1) return null
-  const afterFence = end + 1 + FENCE.length
-  if (afterFence < text.length && text[afterFence] !== '\n') return null
+/** The header's opening line, YAML, closing line and everything after it, as written. */
+export function splitHeader(content: string) {
+  const match = HEADER_PATTERN.exec(content)
+  if (match?.index !== 0) return null
   return {
-    yaml: text.slice(FENCE.length + 1, end + 1),
-    body: text.slice(afterFence + 1).trim(),
+    open: match.groups?.open ?? '',
+    yaml: match.groups?.yaml ?? '',
+    close: match.groups?.close ?? '',
+    rest: content.slice(match[0].length),
   }
 }
 

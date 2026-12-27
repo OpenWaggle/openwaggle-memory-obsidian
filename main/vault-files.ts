@@ -2,15 +2,14 @@
  * The provider's file access to the user's vault (OpenWaggle #622, decision 24), through
  * `node:fs`, which a `trusted.main` module may use. The vault is the user's folder: it is never
  * created, and one that is missing, not a folder, unreadable or without Obsidian's own `.obsidian`
- * folder makes the provider unavailable, so a folder chosen by mistake is neither read nor written. A
- * walk reads every Markdown page except in hidden folders (Obsidian's `.obsidian/` and `.trash/`
+ * folder makes the provider unavailable, so a folder chosen by mistake is neither read nor written.
+ * A walk reads every Markdown page except in hidden folders (Obsidian's `.obsidian/` and `.trash/`
  * among them) and folders the user left out, and follows no symbolic link, so nothing outside the
  * vault is read, and a page is read only when its folder really lies inside the vault. Writes and
  * removals touch only regular files reached through real folders inside the vault, and a write
  * goes into no folder that is, or lies under, a symbolic link. A write goes to a hidden temporary
  * file that is renamed into place, for a new page over an empty one created exclusively
- * (`placeNewPage`). A hard link is a regular file, read and written like
- * any page.
+ * (`placeNewPage`). A hard link is a regular file, read and written like any page.
  */
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
@@ -346,9 +345,9 @@ function nameOf(pagePath: string) {
  * first, so it fails with `PageExistsError` when another write (from another OpenWaggle process,
  * or the person) has it, and the finished file is renamed over that empty page at once. A page
  * found written to by then is theirs and stays; Node has no rename that refuses to replace, so
- * text written between that look and the rename, well under a millisecond, is overwritten. A hard link would take the name in one step,
- * but macOS never reports the removal of a page made that way under its own name, so Obsidian and
- * sync tools would keep showing a page that is gone.
+ * text written between that look and the rename, well under a millisecond, is overwritten. A hard
+ * link would take the name in one step, but macOS never reports the removal of a page made that
+ * way under its own name, so Obsidian and sync tools would keep showing a page that is gone.
  */
 async function placeNewPage(temporary: string, target: string, pagePath: string) {
   const file = await open(target, 'wx').catch((error: unknown) => {
@@ -403,6 +402,7 @@ export async function writePageFile(
   const temporary = path.join(folder, `.${name}.${randomUUID()}.tmp`)
   try {
     await writeFile(temporary, content, { encoding: 'utf8', flush: true })
+    // Never tried again: the page was read just before, and waiting could cover an edit since.
     if (mode === 'replace') await rename(temporary, target)
     else await placeNewPage(temporary, target, pagePath)
   } finally {

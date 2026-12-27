@@ -108,6 +108,24 @@ describe("the agent's page, laid out for Obsidian (decision 24, 2026-12-18)", ()
     expect(pinned.endsWith('---\nAnswers in Spanish, mostly.\n\nUnless asked.\n')).toBe(true)
   })
 
+  it.each([
+    ['the closing fence', (page: string) => page.replace('\n---\n', '\n--- \t\n')],
+    ['the opening fence', (page: string) => page.replace('---\n', '---  \n')],
+    [
+      'both fences, with CRLF',
+      (page: string) => page.replaceAll('---\n', '--- \n').replaceAll('\n', '\r\n'),
+    ],
+  ])('keeps the keys the person added when spaces follow %s', (_name, change) => {
+    const note = writeNote({ id: 'n_3', text: 'Answers in Spanish.', updatedAt: SAVED })
+    const page = change(serializeAgentPage(note).replace('---\n', '---\ntags: [language]\n'))
+    expect(readVaultPage(page, FILE_TIMES)).toMatchObject({ agent: { note: { id: 'n_3' } } })
+
+    const rewritten = rewriteAgentPage(page, { ...note, text: 'Answers in Catalan.' })
+
+    expect(rewritten).toContain('tags: [language]\n')
+    expect(rewritten.endsWith('\n---\nAnswers in Catalan.\n')).toBe(true)
+  })
+
   it("reads a page with memory-id but no text, or no memory-saved, as the user's", () => {
     expect(
       readAgentPage({ 'memory-id': 'n_4', 'memory-saved': '2026-12-18T09:30' }, '', 'on-demand'),

@@ -25,9 +25,8 @@ import {
 } from './agent-page.ts'
 import { spliceFrontmatter } from './frontmatter-edit.ts'
 import { ALWAYS, LOAD_PROPERTY, NEVER, pinEdit } from './page-pin.ts'
-import { frontmatterValue } from './yaml-header.ts'
+import { frontmatterValue, splitHeader } from './yaml-header.ts'
 
-const HEADER_PATTERN = /^(?<open>---[ \t]*\r?\n)(?<yaml>[\s\S]*?)^(?<close>---[ \t]*(?:\r?\n|$))/m
 const OPENING_FENCE = /^---[ \t]*\r?\n/
 const NAMES_PROPERTY = /openwaggle/i
 const NAMES_NEVER = /\bnever\b/i
@@ -57,18 +56,6 @@ export type VaultPageReading =
       /** The YAML error codes of a header that does not parse, read as the page's text instead. */
       readonly headerErrors?: readonly string[]
     }
-
-/** The header's opening line, YAML, closing line and everything after it, as written. */
-function splitHeader(content: string) {
-  const match = HEADER_PATTERN.exec(content)
-  if (match?.index !== 0) return null
-  return {
-    open: match.groups?.open ?? '',
-    yaml: match.groups?.yaml ?? '',
-    close: match.groups?.close ?? '',
-    rest: content.slice(match[0].length),
-  }
-}
 
 /** The line break `text` uses, from its first line: `\r\n` or `\n`. */
 function lineBreakOf(text: string) {

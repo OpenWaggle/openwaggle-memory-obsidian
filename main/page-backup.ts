@@ -25,6 +25,7 @@ import {
   putPageBytes,
   readPageBytes,
   rewritePageInPlace,
+  VAULT_PAGE_MAX_BYTES,
 } from './vault-files.ts'
 
 /** A page modified this long after its backup was taken was modified by someone else. */
@@ -205,6 +206,9 @@ export async function rewriteUserPage(input: {
   readonly now: number
 }) {
   const before = await pageStat(input.root, input.path)
+  if (before !== null && before.size > VAULT_PAGE_MAX_BYTES) {
+    throw new PagePinError('It is larger than 2 MB, so OpenWaggle does not change it.')
+  }
   const original = await readPageBytes(input.root, input.path)
   if (original === null || before === null) return false
   const decoded = utf8Text(original)

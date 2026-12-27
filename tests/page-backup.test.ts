@@ -280,3 +280,24 @@ describe('a page the pin cannot write', () => {
     expect(await backups(vault)).toEqual([])
   })
 })
+
+describe('a page of the person that grew past 2 MB since the vault was read', () => {
+  it('is neither pinned nor copied into the database', async () => {
+    const vault = await vaultWith()
+    const grown = `Window seat.\n${'Long notes. '.repeat(200_000)}`
+    await vault.write('Travel.md', grown)
+
+    await expect(
+      rewriteUserPage({
+        db: vault.db,
+        root: await realpath(vault.vault),
+        path: 'Travel.md',
+        edit: (content) => `${PINNED}${content}`,
+        now: Date.now(),
+      }),
+    ).rejects.toThrow('larger than 2 MB')
+
+    expect(await vault.read('Travel.md')).toBe(grown)
+    expect(await backups(vault)).toEqual([])
+  })
+})

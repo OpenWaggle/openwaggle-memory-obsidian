@@ -23,7 +23,7 @@
 import type { MemoryNoteLoadKind, MemoryProviderWriteNote } from '@openwaggle/extension-sdk'
 import { editFrontmatter, type FrontmatterEdit, scalarText } from './frontmatter-edit.ts'
 import { ALWAYS, LOAD_PROPERTY, pinEdit } from './page-pin.ts'
-import { frontmatterValue, splitFrontmatter } from './yaml-header.ts'
+import { frontmatterValue, splitHeader } from './yaml-header.ts'
 
 /** The agent's note as a page holds it: the write note OpenWaggle saved. */
 export type AgentNote = MemoryProviderWriteNote
@@ -158,7 +158,7 @@ function environmentOf(header: unknown) {
  * environment stays only for the same note, since it says where that one was saved.
  */
 export function rewriteAgentPage(content: string, note: AgentNote) {
-  const parts = splitFrontmatter(content)
+  const parts = splitHeader(content.replace(/\r\n/g, '\n'))
   const parsed = parts === null ? null : frontmatterValue(parts.yaml)
   if (parts === null || parsed === null || !parsed.ok) return serializeAgentPage(note)
   const holdsNote = [AGENT_PAGE_ID, EARLIER_AGENT_PAGE_ID].some(
