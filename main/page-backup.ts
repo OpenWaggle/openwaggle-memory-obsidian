@@ -193,7 +193,8 @@ function sameStamp(left: VaultFileStat | null, right: VaultFileStat | null) {
 /**
  * Rewrites a page the user wrote in place with `edit` applied to its text (without a leading byte
  * order mark, which is kept). The page's bytes are backed up first and put back when the write
- * fails. False when the page is gone; unchanged when `edit` returns the same text.
+ * fails. False when the page is gone, before or during the write (no backup stays then);
+ * unchanged when `edit` returns the same text.
  *
  * `PagePinError` when another write to the page has an unsettled backup (it may still be running,
  * in this process or another), or when the page changed while the pin was prepared, such as an
@@ -240,8 +241,9 @@ export async function rewriteUserPage(input: {
     await forget(input)
     throw new PagePinError('It changed while OpenWaggle was writing the pin. Try again.')
   }
+  let written: boolean
   try {
-    await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
+    written = await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
   } catch (error) {
     // A write that failed before touching the page (a read-only page) left it as it was.
     const intact =
@@ -260,5 +262,6 @@ export async function rewriteUserPage(input: {
     throw error
   }
   await forget(input)
-  return true
+  // The page went between the look and the write: nothing was written, and no backup stays.
+  return written
 }
