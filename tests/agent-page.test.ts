@@ -121,9 +121,47 @@ describe("the agent's page, laid out for Obsidian (decision 24, 2026-12-18)", ()
     expect(readVaultPage(page, FILE_TIMES)).toMatchObject({ agent: { note: { id: 'n_3' } } })
 
     const rewritten = rewriteAgentPage(page, { ...note, text: 'Answers in Catalan.' })
+    // The page's own line break stays.
+    const newline = page.includes('\r\n') ? '\r\n' : '\n'
 
-    expect(rewritten).toContain('tags: [language]\n')
-    expect(rewritten.endsWith('\n---\nAnswers in Catalan.\n')).toBe(true)
+    expect(rewritten).toContain(`tags: [language]${newline}`)
+    expect(rewritten.endsWith(`${newline}---${newline}Answers in Catalan.${newline}`)).toBe(true)
+    expect(rewritten.replaceAll(newline, '')).not.toContain('\n')
+  })
+
+  it('pins a CRLF page in this layout changing only its openwaggle line, and unpins it back', () => {
+    const note = writeNote({ id: 'n_3', text: 'Answers in Spanish.', updatedAt: SAVED })
+    const page = serializeAgentPage(note)
+      .replace('---\n', "---\ntags: [language]  # mine\ntitle: 'Spanish'\n")
+      .replace('Answers in Spanish.\n', 'Answers in Spanish.   \n\n  Unless asked.  \n\n\n')
+      .replaceAll('\n', '\r\n')
+    const reading = readVaultPage(page, FILE_TIMES)
+    if (reading.kind !== 'page' || reading.agent === null) throw new Error('Expected the note')
+
+    const pinned = rewriteAgentPage(page, { ...reading.agent.note, load: 'always' }, 'pin')
+
+    const lines = page.split('\r\n')
+    const closing = lines.indexOf('---', 1)
+    expect(pinned).toBe(
+      [...lines.slice(0, closing), 'openwaggle: always', ...lines.slice(closing)].join('\r\n'),
+    )
+    expect(rewriteAgentPage(pinned, reading.agent.note, 'pin')).toBe(page)
+  })
+
+  it('moves a page in the earlier layout to this one on a pin, in its own line break', () => {
+    const page = EARLIER_PAGE.replaceAll('\n', '\r\n')
+    const reading = readVaultPage(page, FILE_TIMES)
+    if (reading.kind !== 'page' || reading.agent === null) throw new Error('Expected the note')
+
+    const pinned = rewriteAgentPage(page, { ...reading.agent.note, load: 'always' }, 'pin')
+
+    expect(headerOf(pinned.replaceAll('\r\n', '\n'))).toMatchObject({
+      'memory-id': reading.agent.note.id,
+      openwaggle: 'always',
+    })
+    expect(pinned).not.toContain('x-openwaggle-id')
+    expect(pinned).toContain(`---\r\n${reading.agent.note.text}\r\n`)
+    expect(pinned.replaceAll('\r\n', '')).not.toContain('\n')
   })
 
   it("reads a page with memory-id but no text, or no memory-saved, as the user's", () => {

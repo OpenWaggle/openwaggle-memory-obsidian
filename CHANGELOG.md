@@ -13,10 +13,11 @@ folder without Obsidian's own `.obsidian` folder is refused.
   page's title and the part of the page that matched.
 - **Pinned pages are there at the start of every Session,** with their first 4,000 characters.
   OpenWaggle 1.0.0-beta.58 and earlier load only their titles. Click **Pin** on a page in Settings >
-  Memory, or add `openwaggle: always` to its front matter. **Pin** adds that one line and
-  **Unpin** removes it, changing nothing else on the page. When a page's front matter is written
-  in a form that can't be changed one line at a time, such as `{title: x}`, they say so and leave
-  the page alone.
+  Memory, or add `openwaggle: always` to its front matter. On a page you wrote, **Pin** adds that
+  one line and **Unpin** removes it, changing nothing else on the page. On one of the agent's pages
+  they also write its front matter in the current layout, keeping its line endings and the text
+  below the front matter as they are. When a page's front matter is written in a form that can't be
+  changed one line at a time, such as `{title: x}`, they say so and leave the page alone.
 - **The agent writes only its own pages,** in an `OpenWaggle/` folder at the top of the vault. Each
   page is named after the note it holds and opens in Obsidian as that note, with its details below
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages

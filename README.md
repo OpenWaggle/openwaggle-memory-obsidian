@@ -75,7 +75,7 @@ the folder, so after an edit, build again and click **Refresh**.
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `openwaggle` | `always` | The page loads at the start of every Session (see [Known limits](#known-limits) for how much of it). Pin and Unpin in Settings set and clear it, changing only this line. |
+| `openwaggle` | `always` | The page loads at the start of every Session (see [Known limits](#known-limits) for how much of it). Pin and Unpin in Settings set and clear it, changing only this line on a page you wrote ([on the agent's pages](#on-the-agents-pages), a little more). |
 | `openwaggle` | `never` | The page is never read, searched or loaded. |
 
 `never` counts in any letter case and with spaces around it, under the key in any letter case
@@ -85,8 +85,8 @@ out too, rather than read by mistake. Any other page that only mentions them in 
 
 Any other value, or no `openwaggle` key, leaves the page to search.
 
-Pin and Unpin change only the `openwaggle` line: other keys, comments, quoting, line endings and a
-leading byte order mark stay as they are. When the front matter can't be changed one line at a time
+On a page you wrote, Pin and Unpin change only the `openwaggle` line: other keys, comments,
+quoting, line endings and a leading byte order mark stay as they are. When the front matter can't be changed one line at a time
 (a flow mapping such as `{title: x}`, or `openwaggle: [always]`), or the page isn't UTF-8, they
 refuse and say why, and the page stays as it was. Change it in Obsidian instead.
 
@@ -137,6 +137,14 @@ retired page (`status`) counts too.
 Pages OpenWaggle wrote before 2026-12-18 carry Comb's fields (`type: Note`, `description`,
 `generated`, `x-openwaggle-id`…). They still read as the agent's, and a correction or a pin
 rewrites them in the layout above.
+
+On one of the agent's pages, Pin and Unpin write the front matter in the layout above. They set or
+remove `openwaggle: always`, write each fence as a plain `---`, remove the earlier layout's keys
+(`type`, `description`, `generated`, `verified` and the `x-openwaggle-` ones) and drop a leading
+byte order mark. Every other key, comment and quoting stays, and so do the page's line endings
+(CRLF or LF) and everything below the front matter, byte for byte. A page in the earlier layout
+also gets its text, which that layout kept in `description`, as its first line, with its details
+below, trimmed.
 
 The agent names its pages after the note (`OpenWaggle/Answers in Spanish.md`). Characters a file
 name or an Obsidian link can't hold are removed, the name is cut at about 60 characters, and a

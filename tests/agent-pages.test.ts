@@ -368,6 +368,30 @@ describe('an agent page that grew past 2 MB since the vault was read', () => {
   })
 })
 
+describe('pinning an agent page with CRLF line breaks', () => {
+  it('adds only the openwaggle line in CRLF, and unpinning takes it out again', async () => {
+    const vault = await testVault()
+    vaults.push(vault)
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Green.' }))
+    const page = 'OpenWaggle/Prefers tea.md'
+    // As a Windows editor saves it, with the spaces and blank lines the person left.
+    const written = (await vault.read(page))
+      .replace('Green.\n', 'Green.  \n\nSecond paragraph.\n\n\n')
+      .replaceAll('\n', '\r\n')
+    await vault.write(page, written)
+
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL })
+
+    const lines = written.split('\r\n')
+    const closing = lines.indexOf('---', 1)
+    expect(await vault.read(page)).toBe(
+      [...lines.slice(0, closing), 'openwaggle: always', ...lines.slice(closing)].join('\r\n'),
+    )
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'on-demand', signal: SIGNAL })
+    expect(await vault.read(page)).toBe(written)
+  })
+})
+
 describe('pinning a page removed since the vault was read', () => {
   it('fails instead of reporting the pin done', async () => {
     const vault = await testVault({ watch: QUIET_WATCH })

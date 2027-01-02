@@ -404,9 +404,10 @@ function userPagePin(pinned: boolean) {
 }
 
 /**
- * Pins or unpins a note: the agent's page rewritten in the current layout from its text read now
- * (a page in the earlier layout moves to it, keeping the keys the person added), a user's page in
- * place with only its `openwaggle` property changed. Returns the page touched; null when the set
+ * Pins or unpins a note: the agent's page with its header written in the current layout from the
+ * page read now and its body and line breaks kept (a page in the earlier layout moves to it,
+ * keeping the keys the person added), a user's page in place with only its `openwaggle` property
+ * changed. Returns the page touched; null when the set
  * has no such note.
  */
 export async function setNoteLoad(context: StoreContext, id: string, load: MemoryNoteLoadKind) {
@@ -428,7 +429,7 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
       return written ? path : null
     }
     const current = await agentPageNow(context.root, held, pinned ? 'pinning it' : 'unpinning it')
-    const edited = rewriteAgentPage(current.content, { ...current.note, load })
+    const edited = rewriteAgentPage(current.content, { ...current.note, load }, 'pin')
     if (edited !== current.content) await writePageFile(context.root, path, edited, 'replace')
     return path
   } catch (error) {
