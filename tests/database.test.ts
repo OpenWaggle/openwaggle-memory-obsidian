@@ -750,6 +750,43 @@ describe('the provider whose database open fails once', () => {
   })
 })
 
+describe('the provider whose database another process set up first', () => {
+  it('logs the guard failure at debug, not warn, and opens', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const app = createTestSqlite({ folder, host: 'reads-before-lock' })
+    let raced = false
+    // The Session Host's open reads version 0; the app sets the file up before it writes.
+    const sessionHost = createTestSqlite({
+      folder,
+      host: 'reads-before-lock',
+      beforeMigrationWrite: async () => {
+        if (raced) return
+        raced = true
+        await openVaultDatabase(app)
+      },
+    })
+    sqlites.push(app, sessionHost)
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined)
+    const memory = { registerProvider: () => () => undefined, notifyChanged: () => undefined }
+    try {
+      const stop = await activate({ sdk: { memory, sqlite: sessionHost } } as never)
+
+      expect(raced).toBe(true)
+      expect(debug).toHaveBeenCalledWith(
+        '[memory-obsidian] Another process set up or migrated the vault index first; opening it again',
+        { error: 'CHECK constraint failed: another_process_set_up_this_database_first' },
+      )
+      expect(warn).not.toHaveBeenCalled()
+      if (typeof stop === 'function') await stop()
+    } finally {
+      warn.mockRestore()
+      debug.mockRestore()
+    }
+  })
+})
+
 describe("a newer release that commits in the Host's gap before version 1 is written", () => {
   it.each([
     // This Host applies version 1 anyway: its guard fails it, and the retry reads the file as newer.

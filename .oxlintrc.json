@@ -7,7 +7,7 @@
     "perf": "warn"
   },
   "rules": {
-    "no-console": ["error", { "allow": ["warn", "error"] }],
+    "no-console": ["error", { "allow": ["debug", "warn", "error"] }],
     "eqeqeq": "error",
     "no-var": "error",
     "prefer-const": "error",
