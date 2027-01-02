@@ -45,6 +45,20 @@ export class NewerIndexError extends Error {
   }
 }
 
+/** The constraint a newer build's stamp fails inside `useRoot`'s transaction. */
+const NEWER_INDEX_GUARD = 'a_newer_build_built_this_index'
+
+/**
+ * The statements that fail `useRoot`'s transaction, rolling it back before it empties anything,
+ * when the stored `INDEX_VERSION` is above this build's. Inside the transaction, which the Host
+ * runs `IMMEDIATE`, no other process can stamp a newer version between this check and the writes.
+ */
+const NEWER_INDEX_CHECK = [
+  `CREATE TEMP TABLE IF NOT EXISTS index_version_guard (version INTEGER, CONSTRAINT ${NEWER_INDEX_GUARD} CHECK (version <= ${String(INDEX_VERSION)}))`,
+  `INSERT INTO temp.index_version_guard SELECT CAST(value AS INTEGER) FROM meta WHERE key = '${INDEX_VERSION_KEY}'`,
+  'DROP TABLE temp.index_version_guard',
+] as const
+
 /** The `INDEX_VERSION` a stored value names, when it is a whole number. */
 function storedIndexVersion(value: string | undefined) {
   const version = value === undefined ? Number.NaN : Number(value)
@@ -258,14 +272,26 @@ export class VaultIndex {
    * lower `INDEX_VERSION`), and drops another vault's kept page backups. Its unsettled ones stay:
    * they may be the only copy of a page a crash cut short, and are settled only in their own vault,
    * since each is keyed by its vault. True when it emptied the index. An index a newer build built
-   * is left as it is: `NewerIndexError`.
+   * is left as it is: `NewerIndexError`, checked again inside the transaction that empties it, so
+   * a newer build that stamps the index after the first look is never emptied either.
    */
   async useRoot(root: string) {
     const meta = await this.meta()
     if (meta.get(ROOT_KEY) === root && meta.get(INDEX_VERSION_KEY) === String(INDEX_VERSION)) {
       return false
     }
+    await this.emptyFor(root).catch(async (error: unknown) => {
+      if (!String(error).includes(NEWER_INDEX_GUARD)) throw error
+      // Rolled back: a newer build stamped the index meanwhile. Its version makes the error.
+      await this.meta()
+      throw error
+    })
+    return true
+  }
+
+  private async emptyFor(root: string) {
     await this.db.transaction([
+      ...NEWER_INDEX_CHECK.map((sql) => ({ sql })),
       { sql: 'DELETE FROM passages' },
       { sql: 'DELETE FROM pages' },
       { sql: 'DELETE FROM passage_vectors' },
@@ -281,7 +307,6 @@ export class VaultIndex {
         params: [INDEX_VERSION_KEY, String(INDEX_VERSION)],
       },
     ])
-    return true
   }
 
   /** Each indexed page's size and modification time, by path. */

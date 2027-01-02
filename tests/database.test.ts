@@ -7,7 +7,7 @@ import type {
 } from '@openwaggle/extension-sdk'
 import { createHash } from 'node:crypto'
 import { activate } from '../main/activate.ts'
-import { VaultIndex } from '../main/vault-index.ts'
+import { INDEX_VERSION, NewerIndexError, VaultIndex } from '../main/vault-index.ts'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -870,5 +870,52 @@ describe('the guard a migration begins with', () => {
     expect(isVersionGuardFailure(failure)).toBe(true)
     expect(isVersionGuardFailure(new Error('CHECK constraint failed: something_else'))).toBe(false)
     expect(await userVersion(db)).toBe(2)
+  })
+})
+
+describe('an index a newer build stamps while this build empties it', () => {
+  it('is left as the newer build made it, with its stamp', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const created = createTestSqlite({ folder })
+    sqlites.push(created)
+    const db = await openVaultDatabase(created)
+    const newer = await openVaultDatabase(created)
+    const newerVersion = String(INDEX_VERSION + 1)
+    let stamped = false
+    // Between useRoot's first look at meta and its transaction, the newer build, in the other
+    // process, builds the index for the vault and stamps its INDEX_VERSION.
+    const racing: ExtensionSqliteDatabase = {
+      ...db,
+      query: async <Row>(sql: string, params?: ExtensionSqliteParams) => {
+        const rows = await db.query<Row>(sql, params)
+        if (!stamped && sql.includes('FROM meta')) {
+          stamped = true
+          await newer.transaction([
+            {
+              sql: `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+                VALUES ('Plan.md', 'plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+            },
+            { sql: "INSERT INTO meta (key, value) VALUES ('root', '/Users/me/Vault')" },
+            {
+              sql: "INSERT INTO meta (key, value) VALUES ('index_version', ?)",
+              params: [newerVersion],
+            },
+          ])
+        }
+        return rows
+      },
+    }
+
+    await expect(new VaultIndex(racing).useRoot('/Users/me/Vault')).rejects.toThrow(
+      new NewerIndexError(INDEX_VERSION + 1),
+    )
+
+    expect(stamped).toBe(true)
+    expect(await db.query('SELECT path FROM pages')).toEqual([{ path: 'Plan.md' }])
+    expect(await db.query('SELECT key, value FROM meta ORDER BY key')).toEqual([
+      { key: 'index_version', value: newerVersion },
+      { key: 'root', value: '/Users/me/Vault' },
+    ])
   })
 })
