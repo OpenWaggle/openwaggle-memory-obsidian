@@ -30,7 +30,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
 import { isPageFile } from '../shared/page-names.ts'
 
-/** The call that puts a new page in place, which tests replace to act right before or after it. */
 /**
  * The file calls a test replaces to act between two steps of a write: `rename` puts a finished
  * page in place, and `lstat` is the look at a page right before it is read, rewritten or removed.
@@ -446,9 +445,11 @@ async function pageInside(root: string, pagePath: string) {
 
 /**
  * A page opened to be written in place (truncated), never through a link: `O_NOFOLLOW` fails the
- * open when a link took the page's place since it was looked at, where the platform has the flag
- * (not Windows). Null when the page is gone; `NotRegularFileError` when a link, a folder or
- * anything but a regular file is there now.
+ * open when a link took the page's place since it was looked at, where the platform has the flag.
+ * Windows has none, so there only the look at the page right before (`regularFile`) keeps a link
+ * out, and one made in the moment between that look and the open is written through. Null when
+ * the page is gone; `NotRegularFileError` when a link, a folder, a pipe or anything but a regular
+ * file is there now (`O_NONBLOCK` keeps the open of a pipe from waiting for a reader).
  */
 async function openPageToWrite(file: string, pagePath: string) {
   const flags =

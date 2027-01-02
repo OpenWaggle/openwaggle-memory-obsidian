@@ -302,6 +302,11 @@ asks you before the agent saves a note.
   page is empty or holds the start of what the pin or the put-back was writing, and was last
   changed within 10 seconds of the pin. If you emptied the page, or cut it to such a start, in
   those seconds, your change is undone.
+- **On Windows, a link made in the instant before a pin can be written through.** A pin, or
+  putting a page's text back, writes the page in place. Elsewhere the file is opened so that it
+  fails on a symbolic link, but Windows has no such option, so there only the check for a link
+  right before the write guards it: a link that replaces the page in the few milliseconds between
+  that check and the write is written through, to the file it leads to.
 - **A new page can appear empty for an instant.** The agent takes the page's name with an empty file,
   so it never replaces a page you have, and puts the finished page in its place at once. Text
   another program, such as a template plugin, writes into the empty page in that instant can be

@@ -1,7 +1,7 @@
 /** New pages: put in place whole, never over another page, and watched under their own name. */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { watch } from 'node:fs'
-import { readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { closeSync, constants, openSync, readSync, watch } from 'node:fs'
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
@@ -184,3 +184,66 @@ describe.skipIf(process.platform === 'win32')('a page rewritten in place', () =>
     expect(await vault.read('Travel.md')).toBe('\uFEFFShort.')
   })
 })
+
+/** `plant` puts something else at the page's path right after the look at it. */
+function afterTheLook(plant: (file: string) => Promise<void>) {
+  vaultFileSystem.lstat = async (file) => {
+    const info = await realLstat(file)
+    if (file.endsWith(`${path.sep}Travel.md`)) {
+      vaultFileSystem.lstat = realLstat
+      await rm(file)
+      await plant(file)
+    }
+    return info
+  }
+}
+
+function makeFifo(file: string) {
+  const made = Bun.spawnSync(['mkfifo', file])
+  if (made.exitCode !== 0) throw new Error(`mkfifo failed: ${made.stderr.toString()}`)
+}
+
+describe.skipIf(process.platform === 'win32')(
+  'a page rewritten in place that is no file now',
+  () => {
+    it('is refused when a folder took its place', async () => {
+      const vault = await newVault()
+      await vault.write('Travel.md', 'Window seat.')
+      afterTheLook((file) => mkdir(file))
+
+      await expect(
+        rewritePageInPlace(await realpath(vault.vault), 'Travel.md', 'Pinned.', false),
+      ).rejects.toBeInstanceOf(NotRegularFileError)
+    })
+
+    it('is refused, without waiting, when a pipe no one reads took its place', async () => {
+      const vault = await newVault()
+      await vault.write('Travel.md', 'Window seat.')
+      afterTheLook(async (file) => makeFifo(file))
+
+      await expect(
+        putPageBytes(await realpath(vault.vault), 'Travel.md', new TextEncoder().encode('Back.')),
+      ).rejects.toBeInstanceOf(NotRegularFileError)
+    })
+
+    it('is refused when a pipe another program reads took its place, writing nothing to it', async () => {
+      const vault = await newVault()
+      await vault.write('Travel.md', 'Window seat.')
+      let reader: number | undefined
+      afterTheLook(async (file) => {
+        makeFifo(file)
+        reader = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)
+      })
+
+      try {
+        await expect(
+          rewritePageInPlace(await realpath(vault.vault), 'Travel.md', 'Pinned.', false),
+        ).rejects.toBeInstanceOf(NotRegularFileError)
+        if (reader === undefined) throw new Error('No reader')
+        expect(readSync(reader, Buffer.alloc(16))).toBe(0)
+      } finally {
+        if (reader !== undefined) closeSync(reader)
+      }
+    })
+  },
+)
