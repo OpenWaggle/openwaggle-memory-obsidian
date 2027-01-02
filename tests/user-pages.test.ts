@@ -309,8 +309,9 @@ describe('an unavailable vault', () => {
       state: 'unavailable',
       message: `The vault folder ${missing} does not exist.`,
     })
+    // A write is refused with fixed text; the path stays in the error's cause.
     await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
-      'does not exist',
+      'The vault folder is missing, not readable or not an Obsidian vault',
     )
     expect(await stat(missing).catch(() => null)).toBeNull()
   })
@@ -325,7 +326,9 @@ describe('an unavailable vault', () => {
     const message = `${plain} is not an Obsidian vault: it has no .obsidian folder. Choose the vault's top folder, or open this folder as a vault in Obsidian first.`
     expect(await vault.provider.getStatus?.()).toEqual({ state: 'unavailable', message })
     await expect(vault.list()).rejects.toThrow(message)
-    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(message)
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
+      'not an Obsidian vault (no .obsidian folder)',
+    )
     expect(await readdir(plain)).toEqual(['Travel.md'])
 
     await mkdir(path.join(plain, '.obsidian'))

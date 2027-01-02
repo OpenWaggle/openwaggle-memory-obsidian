@@ -20,6 +20,7 @@ import {
   PageExistsError,
   PageTooLargeError,
   VAULT_PAGE_MAX_BYTES,
+  VaultUnavailableError,
   vaultFileSystem,
 } from '../main/vault-files.ts'
 import type { VaultNote } from '../main/vault-notes.ts'
@@ -269,16 +270,68 @@ describe('a refusal the provider reaches on its own', () => {
   })
 })
 
-describe('a write that fails', () => {
-  it('stays a plain error when the vault is unavailable', async () => {
+describe('a write to a vault that is not usable', () => {
+  it('is refused with fixed text, naming no path, when the vault folder is gone', async () => {
     const vault = await vaultWith()
     await vault.remove('')
 
-    const error = await vault
-      .save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const reason = await refusalOf(
+      vault,
+      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' })),
+      VaultUnavailableError,
+    )
+
+    expect(reason).toBe(
+      "The vault folder is missing, not readable or not an Obsidian vault (no .obsidian folder). Choose the vault's top folder in Settings > Memory.",
+    )
+    expect(reason).not.toContain('My Vault')
+  })
+
+  it('is refused when the folder has no .obsidian folder', async () => {
+    const vault = await vaultWith()
+    await vault.remove('.obsidian')
+
+    const reason = await refusalOf(
+      vault,
+      vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
+      VaultUnavailableError,
+    )
+
+    expect(reason).toStartWith('The vault folder is missing, not readable or not an Obsidian vault')
+  })
+
+  it('asks for the vault folder when none is chosen', async () => {
+    const vault = await vaultWith()
+    await vault.settings({ vaultPath: '' })
+
+    const reason = await refusalOf(
+      vault,
+      vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
+      VaultUnavailableError,
+    )
+
+    expect(reason).toBe('Choose your Obsidian vault folder in Settings > Memory.')
+  })
+})
+
+describe('a write that fails', () => {
+  it('stays a plain error when a folder leads out of the vault', async () => {
+    const vault = await vaultWith()
+    await vault.write('Projects/Trip.md', 'A page.')
+    await vault.write('../Outside/Trip.md', 'Not in the vault.')
+    await vault.list()
+    beforeNextLook('Projects/Trip.md', async () => {
+      await rm(vault.file('Projects'), { recursive: true })
+      await symlink(path.join(vault.folder, 'Outside'), vault.file('Projects'))
+    })
+
+    const error = await vault.provider
+      .setLoad({ scope: PERSONAL, id: 'Projects/Trip.md', load: 'always', signal: SIGNAL })
       .catch((caught: unknown) => caught)
 
     expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toContain('leads outside the vault')
     expect(error).not.toBeInstanceOf(MemoryProviderRefusedError)
+    expect(await vault.read('../Outside/Trip.md')).toBe('Not in the vault.')
   })
 })

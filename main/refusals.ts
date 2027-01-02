@@ -6,6 +6,8 @@
  * A reason is one line of at most 300 characters, one or two plain sentences: what is wrong, then
  * what to do. It names a page only by its path inside the vault, and only where the user needs
  * the name to act; never the vault's own path, which is sent to the model with the reason.
+ * A vault that is not set up or not usable refuses the write with fixed text; a folder that leads
+ * out of the vault stays a failure.
  */
 import { MemoryProviderRefusedError } from '@openwaggle/extension-sdk'
 import {
@@ -13,6 +15,7 @@ import {
   NotRegularFileError,
   PageExistsError,
   PageTooLargeError,
+  VaultUnavailableError,
 } from './vault-files.ts'
 import {
   OldPageKeptError,
@@ -125,6 +128,12 @@ export function refusalReason(error: unknown, write: RefusedWrite) {
   }
   if (error instanceof PageExistsError) {
     return 'Another program kept taking the page name this note needs, so it was not saved. Try again in a moment.'
+  }
+  if (error instanceof VaultUnavailableError) {
+    // Fixed text: the error's own message holds the vault's path, which the reason never does.
+    return error.state === 'needs-setup'
+      ? 'Choose your Obsidian vault folder in Settings > Memory.'
+      : "The vault folder is missing, not readable or not an Obsidian vault (no .obsidian folder). Choose the vault's top folder in Settings > Memory."
   }
   if (error instanceof NoteGoneError) {
     return 'That note is no longer in the vault: its page was removed, renamed or left out since it was read. List or search the notes again.'

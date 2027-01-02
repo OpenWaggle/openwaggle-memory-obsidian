@@ -292,7 +292,9 @@ asks you before the agent saves a note.
   new file open. If the page still can't be put in place, or OpenWaggle crashes at that moment, an
   empty page can stay behind; delete it.
 - **The vault is never created.** A vault folder that is missing or unreadable, or that has no
-  `.obsidian` folder, makes the provider unavailable until that is put right. Obsidian makes
+  `.obsidian` folder, makes the provider unavailable until that is put right. A change the agent
+  tries then is refused with a reason that says to choose the vault's top folder in Settings >
+  Memory. Obsidian makes
   `.obsidian` when it first opens a folder as a vault. If you changed **Override config folder** in
   Obsidian and removed `.obsidian`, the vault is refused too.
 

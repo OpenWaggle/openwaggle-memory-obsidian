@@ -31,8 +31,9 @@ folder without Obsidian's own `.obsidian` folder is refused.
 - **Notes open in Obsidian.** Each note links to its page in Obsidian. OpenWaggle asks you once
   before it opens Obsidian links.
 - **A refused change says why.** When the agent can't change a page (one you wrote, one you
-  changed a moment ago, or a note two pages carry), OpenWaggle 1.0.0-beta.59 and later show you
-  and the agent a one-line reason and what to do about it.
+  changed a moment ago, a note two pages carry, or a vault folder that is missing or not set up),
+  OpenWaggle 1.0.0-beta.59 and later show you and the agent a one-line reason and what to do
+  about it.
 - **Changes you make in Obsidian show up on their own,** within a few seconds. Obsidian doesn't
   need to be running, and no Obsidian plugin is needed.
 
