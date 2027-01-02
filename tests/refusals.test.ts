@@ -21,6 +21,7 @@ import {
 } from '../main/vault-files.ts'
 import type { VaultNote } from '../main/vault-notes.ts'
 import {
+  OldPageKeptError,
   PageChangedError,
   PageNotPinnedError,
   ReadOnlyPageError,
@@ -67,6 +68,7 @@ const REFUSALS: readonly [string, (name: string) => Error, RefusedWrite][] = [
   ['a linked agent folder', (name) => new LinkedFolderError(name), 'save'],
   ['a name another program keeps taking', (name) => new PageExistsError(name), 'save'],
   ['a note gone', (name) => new NoteGoneError(name), 'pin'],
+  ['a save whose old page changed', (name) => new OldPageKeptError(`New/${name}`, name), 'save'],
 ]
 
 describe('the reason of a refusal', () => {

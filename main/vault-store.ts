@@ -63,6 +63,21 @@ export class PageChangedError extends Error {
   }
 }
 
+/**
+ * A save that wrote the note's page but could not remove its old page, which the person changed
+ * meanwhile: both now carry the note's ID.
+ */
+export class OldPageKeptError extends Error {
+  readonly written: string
+  readonly kept: string
+  constructor(written: string, kept: string, options?: ErrorOptions) {
+    super(`The note was saved as ${written}, but ${kept} changed meanwhile and was kept.`, options)
+    this.name = 'OldPageKeptError'
+    this.written = written
+    this.kept = kept
+  }
+}
+
 /** A write naming a note ID that more than one page carries; nothing was written. */
 export class SharedIdError extends Error {
   readonly paths: readonly string[]
@@ -245,7 +260,7 @@ async function writeAgentPage(
  * Removes the note's old page `old` once its new page `written` is in place. When the person changed
  * the old page meanwhile, the save fails with that page kept, and `written` is removed again so the
  * two never share the note's ID, unless it took the page of a note in `replaced`, or was there
- * before (`content` is null).
+ * before (`content` is null). Then the save did change the vault: `OldPageKeptError` says so.
  */
 async function removeOldPage(
   root: string,
@@ -260,7 +275,10 @@ async function removeOldPage(
     const overReplaced = replaced.some((held) => foldPath(held.page.path) === foldPath(written))
     const mayUndo = content !== null && !overReplaced
     const undo = mayUndo && (await readPageFile(root, written).catch(() => null)) === content
-    if (undo) await removePageFile(root, written).catch(() => false)
+    const undone = undo && (await removePageFile(root, written).catch(() => false))
+    if (!undone && error instanceof PageChangedError) {
+      throw new OldPageKeptError(written, old.page.path, { cause: error })
+    }
     throw error
   }
 }
@@ -343,7 +361,10 @@ export async function saveAgentNote(
   return outcome
 }
 
-/** Removes the agent pages `ids` names; returns the IDs the set held and the pages removed. */
+/**
+ * Removes the agent pages `ids` names; returns the IDs removed (those the set held, less any page
+ * changed meanwhile) and the pages touched.
+ */
 export async function deleteAgentNotes(context: StoreContext, ids: readonly string[]) {
   refuseShared(context.shared, ids)
   const wanted = new Set(ids)
@@ -351,11 +372,21 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
   const readOnly = named.filter((held) => held.owner === 'user')
   if (readOnly.length > 0) throw new ReadOnlyPageError(readOnly)
   for (const held of named) await agentPageNow(context.root, held, DELETING)
+  // A page changed after that check stays, and the pages removed before it stay removed: the
+  // delete answers with the IDs it removed, as the SDK's delete contract lets it. Only when none
+  // went is it refused, since nothing changed then.
   const deleted: string[] = []
+  let kept: PageChangedError | undefined
   for (const held of named) {
-    await removeAgentPage(context.root, held, DELETING)
-    deleted.push(held.note.id)
+    try {
+      await removeAgentPage(context.root, held, DELETING)
+      deleted.push(held.note.id)
+    } catch (error) {
+      if (!(error instanceof PageChangedError)) throw error
+      kept ??= error
+    }
   }
+  if (kept !== undefined && deleted.length === 0) throw kept
   return { deleted, touched: named.map((held) => held.page.path) }
 }
 

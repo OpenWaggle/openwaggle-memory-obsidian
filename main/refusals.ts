@@ -15,6 +15,7 @@ import {
   PageTooLargeError,
 } from './vault-files.ts'
 import {
+  OldPageKeptError,
   PageChangedError,
   PageNotPinnedError,
   ReadOnlyPageError,
@@ -100,6 +101,13 @@ export function refusalReason(error: unknown, write: RefusedWrite) {
   if (error instanceof SharedIdError) return sharedReason(error)
   if (error instanceof PageChangedError) return changedReason(error)
   if (error instanceof PageNotPinnedError) return notPinnedReason(error)
+  if (error instanceof OldPageKeptError) {
+    // The save did change the vault, so the reason says what it wrote as well as what it kept.
+    return fitted(
+      `The note was saved as ${pageName(error.written)}, but ${pageName(error.kept)} changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.`,
+      'The note was saved, but its old page changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.',
+    )
+  }
   if (error instanceof PageTooLargeError) {
     const what =
       'is larger than 2 MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian, then try again.'

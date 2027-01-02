@@ -8,10 +8,12 @@ import { realpath, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import { readPageFile, vaultFileSystem } from '../main/vault-files.ts'
+import { refusalReason } from '../main/refusals.ts'
 import { VaultIndex } from '../main/vault-index.ts'
 import { sharedNoteIds, vaultNotes } from '../main/vault-notes.ts'
 import {
   deleteAgentNotes,
+  OldPageKeptError,
   PageChangedError,
   saveAgentNote,
   setNoteLoad,
@@ -28,6 +30,7 @@ const TEA = 'OpenWaggle/Prefers tea.md'
 /** The name Obsidian's Make a copy gives. */
 const COPY = 'OpenWaggle/Prefers tea 1.md'
 const realRename = vaultFileSystem.rename
+const realLstat = vaultFileSystem.lstat
 const vaults: TestVault[] = []
 
 async function quietVault() {
@@ -38,6 +41,7 @@ async function quietVault() {
 
 afterEach(async () => {
   vaultFileSystem.rename = realRename
+  vaultFileSystem.lstat = realLstat
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
 })
 
@@ -54,6 +58,11 @@ async function storeAsWalked(vault: TestVault, scope: MemoryProviderScope = PERS
     now: Date.now(),
   }
   return context
+}
+
+/** Whether `file`, as the store looks at it under the vault's real path, is the page `page`. */
+function isPage(file: string, page: string) {
+  return file.endsWith(`${path.sep}My Vault${path.sep}${path.join(...page.split('/'))}`)
 }
 
 /** Runs `change` right after the next new page is put in place, as a person's edit then. */
@@ -150,6 +159,59 @@ describe('a page that changes between the walk and the write', () => {
       await expect(write()).rejects.toThrow(`${TEA} changed while OpenWaggle was`)
     }
     expect(await vault.pages()).toEqual([TEA])
+    expect(await vault.read(TEA)).toBe(edited)
+  })
+
+  it('answers with the notes it removed when a later page changes after the check', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.save(writeNote({ id: 'n_2', text: 'Likes milk' }))
+    await vault.list()
+    const pages = [TEA, 'OpenWaggle/Likes milk.md']
+    const before = new Map(
+      await Promise.all(pages.map(async (page) => [page, await vault.read(page)] as const)),
+    )
+    // Once the first page is gone, the person edits the second, which was already checked.
+    let editedPage: string | undefined
+    vaultFileSystem.lstat = async (file) => {
+      const page = pages.find((held) => isPage(file, held))
+      const other = pages.find((held) => held !== page)
+      if (page !== undefined && other !== undefined && !(await vault.exists(other))) {
+        vaultFileSystem.lstat = realLstat
+        editedPage = page
+        await writeFile(file, `${before.get(page)}\nMine.\n`)
+      }
+      return realLstat(file)
+    }
+
+    const result = await vault.provider.delete({
+      scope: PERSONAL,
+      ids: ['n_1', 'n_2'],
+      signal: SIGNAL,
+    })
+
+    // Not refused: a refusal tells the Host nothing changed, and one note is gone.
+    if (editedPage === undefined) throw new Error('No page was edited')
+    expect(result.deleted).toEqual([editedPage === TEA ? 'n_2' : 'n_1'])
+    expect(await vault.pages()).toEqual([editedPage])
+    expect(await vault.read(editedPage)).toBe(`${before.get(editedPage)}\nMine.\n`)
+  })
+
+  it('is refused when the only page it would remove changed after the check', async () => {
+    const vault = await quietVault()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.list()
+    const edited = `${await vault.read(TEA)}\nMine.\n`
+    let looks = 0
+    vaultFileSystem.lstat = async (file) => {
+      // The check reads the page twice; the edit lands before the removal's own look.
+      if (isPage(file, TEA) && (looks += 1) === 3) await writeFile(file, edited)
+      return realLstat(file)
+    }
+
+    await expect(
+      vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
+    ).rejects.toThrow(`${TEA} changed in the vault while OpenWaggle was removing a note`)
     expect(await vault.read(TEA)).toBe(edited)
   })
 
@@ -259,10 +321,18 @@ describe('a page that changes between the walk and the write', () => {
     // Its page there is renamed for the new text; then the old page changes, so the move fails.
     const edited = `${await vault.read(TEA)}\nMine.\n`
     afterNextNewPage(() => writeFile(vault.file(TEA), edited))
-    await expect(
-      saveAgentNote(store, writeNote({ id: 'n_1', text: 'Prefers coffee' }), [], personal),
-    ).rejects.toThrow('changed while OpenWaggle was saving a note')
+    const error = await saveAgentNote(
+      store,
+      writeNote({ id: 'n_1', text: 'Prefers coffee' }),
+      [],
+      personal,
+    ).catch((caught: unknown) => caught)
 
+    // The save changed the vault, so its refusal says what it wrote as well as what it kept.
+    expect(error).toBeInstanceOf(OldPageKeptError)
+    expect(refusalReason(error, 'save')).toBe(
+      'The note was saved as OpenWaggle/Projects/app/Prefers coffee.md, but OpenWaggle/Prefers tea.md changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.',
+    )
     expect(await vault.exists('OpenWaggle/Projects/app/Prefers coffee.md')).toBe(true)
     expect(await vault.read(TEA)).toBe(edited)
   })

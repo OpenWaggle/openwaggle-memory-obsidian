@@ -31,7 +31,14 @@ import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/la
 import { isPageFile } from '../shared/page-names.ts'
 
 /** The call that puts a new page in place, which tests replace to act right before or after it. */
-export const vaultFileSystem = { rename }
+/**
+ * The file calls a test replaces to act between two steps of a write: `rename` puts a finished
+ * page in place, and `lstat` is the look at a page right before it is read, rewritten or removed.
+ */
+export const vaultFileSystem = {
+  rename,
+  lstat: (file: string): Promise<Stats> => lstat(file),
+}
 
 /** What a rename answers on Windows while another program has the file open. */
 const HELD_OPEN = new Set(['EPERM', 'EBUSY', 'EACCES'])
@@ -252,7 +259,7 @@ export async function pageStat(root: string, pagePath: string) {
 /** A regular file at `pagePath`, not a link; null when nothing is there. */
 async function regularFile(root: string, pagePath: string) {
   try {
-    const info = await lstat(absolutePath(root, pagePath))
+    const info = await vaultFileSystem.lstat(absolutePath(root, pagePath))
     if (!info.isFile()) throw new NotRegularFileError(pagePath)
     return info
   } catch (error) {
