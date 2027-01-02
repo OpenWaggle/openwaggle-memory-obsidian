@@ -113,11 +113,17 @@ describe('a new database', () => {
 })
 
 describe('a new file two processes open at once', () => {
-  it("opens in both: the second's version 1 fails its guard, and its retry opens", async () => {
+  it.each([
+    // The second process applies version 1 after the first did; the guard fails it, and the
+    // retry reads the file as set up.
+    ['reads-before-lock', ['CHECK constraint failed: another_process_set_up_this_database_first']],
+    // The Host reads the version again under the lock and skips version 1.
+    ['reads-in-lock', []],
+  ] as const)('opens in both on a Host that %s', async (host, expectedRetries) => {
     const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
     folders.push(folder)
-    const first = createTestSqlite({ folder })
-    const second = createTestSqlite({ folder })
+    const first = createTestSqlite({ folder, host })
+    const second = createTestSqlite({ folder, host })
     sqlites.push(first, second)
     const retried: string[] = []
     const heard = (error: unknown) => retried.push((error as Error).message)
@@ -129,8 +135,36 @@ describe('a new file two processes open at once', () => {
 
     expect(await userVersion(a)).toBe(1)
     expect(await schemaOf(b)).toEqual(await freshSchema())
-    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
+    expect(retried).toEqual([...expectedRetries])
   })
+
+  it.each(['reads-before-lock', 'reads-in-lock'] as const)(
+    'opens in both when they apply a later migration at once, on a Host that %s',
+    async (host) => {
+      const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+      folders.push(folder)
+      const setUp = createTestSqlite({ folder, host })
+      const first = createTestSqlite({ folder, host })
+      const second = createTestSqlite({ folder, host })
+      sqlites.push(setUp, first, second)
+      await openVaultDatabase(setUp)
+      const retried: string[] = []
+      const heard = (error: unknown) => retried.push((error as Error).message)
+
+      const [a, b] = await Promise.all([
+        openVaultDatabase(first, NEXT_MIGRATIONS, heard),
+        openVaultDatabase(second, NEXT_MIGRATIONS, heard),
+      ])
+
+      expect(await userVersion(a)).toBe(2)
+      expect(await b.query('SELECT id FROM notes_pinned')).toEqual([])
+      expect(retried).toEqual(
+        host === 'reads-before-lock'
+          ? ['CHECK constraint failed: another_process_migrated_this_database_to_2_first']
+          : [],
+      )
+    },
+  )
 
   it('refuses version 1 over a file that has a version, leaving it as it was', async () => {
     const db = await openVaultDatabase(sqlite())
@@ -717,38 +751,47 @@ describe('the provider whose database open fails once', () => {
 })
 
 describe("a newer release that commits in the Host's gap before version 1 is written", () => {
-  it('is refused, and the file stays at its version with its tables', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
-    folders.push(folder)
-    const newer = createTestSqlite({ folder })
-    let raced = false
-    // An older Host: this build reads version 0, then the newer release migrates the file to 2
-    // before this build's version 1 takes the write lock.
-    const older = createTestSqlite({
-      folder,
-      beforeMigrationWrite: async () => {
-        if (raced) return
-        raced = true
-        const db = await openVaultDatabase(newer, NEXT_MIGRATIONS)
-        await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
-      },
-    })
-    sqlites.push(newer, older)
-    const retried: string[] = []
+  it.each([
+    // This Host applies version 1 anyway: its guard fails it, and the retry reads the file as newer.
+    ['reads-before-lock', ['CHECK constraint failed: another_process_set_up_this_database_first']],
+    // This Host reads version 2 under the lock and applies nothing; the version it reports is newer.
+    ['reads-in-lock', []],
+  ] as const)(
+    'is refused on a Host that %s, and the file stays at its version with its tables',
+    async (host, expectedRetries) => {
+      const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+      folders.push(folder)
+      const newer = createTestSqlite({ folder, host })
+      let raced = false
+      // This build reads version 0, then the newer release migrates the file to 2 before this
+      // build's migration takes the write lock.
+      const older = createTestSqlite({
+        folder,
+        host,
+        beforeMigrationWrite: async () => {
+          if (raced) return
+          raced = true
+          const db = await openVaultDatabase(newer, NEXT_MIGRATIONS)
+          await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
+        },
+      })
+      sqlites.push(newer, older)
+      const retried: string[] = []
 
-    const opening = openVaultDatabase(older, undefined, (error) =>
-      retried.push((error as Error).message),
-    )
+      const opening = openVaultDatabase(older, undefined, (error) =>
+        retried.push((error as Error).message),
+      )
 
-    await expect(opening).rejects.toBeInstanceOf(NewerVaultDatabaseError)
-    expect(raced).toBe(true)
-    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
-    const db = await newer.open(VAULT_DATABASE)
-    expect(await userVersion(db)).toBe(2)
-    expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
-    // The newer release opens it again as its own.
-    expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
-  })
+      await expect(opening).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+      expect(raced).toBe(true)
+      expect(retried).toEqual([...expectedRetries])
+      const db = await newer.open(VAULT_DATABASE)
+      expect(await userVersion(db)).toBe(2)
+      expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
+      // The newer release opens it again as its own.
+      expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
+    },
+  )
 })
 
 /** Runs the guard of the migration after `previous` on its own. */
