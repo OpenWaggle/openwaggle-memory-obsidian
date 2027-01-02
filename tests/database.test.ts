@@ -838,7 +838,9 @@ async function guarded(db: ExtensionSqliteDatabase, previous: number) {
 }
 
 describe('the guard a migration begins with', () => {
-  it("is version 1's for version 1, word for word", () => {
+  it("for version 1 is the guard slice version 1's migration begins with", () => {
+    // This compares versionGuard(0) with the first three statements of version 1; the sha256 pin
+    // of version 1 ("0.1.0's version 1") is what freezes their text.
     const [createTable, insert, drop] = versionGuard(0)
 
     expect(createTable).toContain(
