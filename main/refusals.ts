@@ -106,9 +106,11 @@ export function refusalReason(error: unknown, write: RefusedWrite) {
   if (error instanceof PageNotPinnedError) return notPinnedReason(error)
   if (error instanceof OldPageKeptError) {
     // The save did change the vault, so the reason says what it wrote as well as what it kept.
+    const why = error.changed ? 'changed in the vault meanwhile' : 'could not be removed'
+    const todo = `and was kept. If both still carry its "${AGENT_PAGE_ID}", delete the one not needed in Obsidian.`
     return fitted(
-      `The note was saved as ${pageName(error.written)}, but ${pageName(error.kept)} changed in the vault meanwhile and was kept. If both still carry its "${AGENT_PAGE_ID}", delete the one not needed in Obsidian.`,
-      `The note was saved, but its old page changed in the vault meanwhile and was kept. If both still carry its "${AGENT_PAGE_ID}", delete the one not needed in Obsidian.`,
+      `The note was saved as ${pageName(error.written)}, but ${pageName(error.kept)} ${why} ${todo}`,
+      `The note was saved, but its old page ${why} ${todo}`,
     )
   }
   if (error instanceof PageTooLargeError) {

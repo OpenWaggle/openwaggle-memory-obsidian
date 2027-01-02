@@ -14,6 +14,7 @@ import type {
 import { openVaultDatabase } from '../../shared/database.ts'
 import { DEFAULT_SETTINGS, type VaultSettings, writeSettings } from '../../shared/settings.ts'
 import { createVaultProvider } from '../../main/vault-provider.ts'
+import type { VaultLogger } from '../../main/vault-refresh.ts'
 import type { WatchVault } from '../../main/vault-watch.ts'
 import { createTestSqlite } from './test-sqlite.ts'
 
@@ -40,6 +41,7 @@ export interface TestVaultOptions {
   readonly watch?: WatchVault | null
   readonly notifyChanged?: () => void
   readonly now?: () => number
+  readonly logger?: VaultLogger
 }
 
 export async function testVault(options: TestVaultOptions = {}) {
@@ -56,6 +58,7 @@ export async function testVault(options: TestVaultOptions = {}) {
     watch: options.watch ?? null,
     ...(options.notifyChanged === undefined ? {} : { notifyChanged: options.notifyChanged }),
     now: options.now ?? (() => NOW),
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
   })
   const { provider } = created
   const file = (relative: string) => path.join(vault, ...relative.split('/'))

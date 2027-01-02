@@ -281,9 +281,10 @@ asks you before the agent saves a note.
   tool's history, are the way back. If you change a page in the instant the agent renames it onto a
   page it also replaces, the save fails with the replaced note already gone and both pages carrying
   one `memory-id`; delete one of them. The same holds when the page a note moves from changes in
-  that instant: the note is saved at its new page, the changed page stays, and the reason names
-  both. When the agent removes several notes and one page changes meanwhile, the others are removed
-  and only they are reported removed.
+  that instant, or can't be removed: the note is saved at its new page, the old page stays, and the
+  reason names both. When the agent removes several notes and one page changes meanwhile, or can't
+  be removed, the others are removed, only they are reported removed, and OpenWaggle's log names the
+  page left. A replaced page that can't be removed stays the same way.
 - **A change that keeps a page's size and modification time goes unseen.** The walk, and the check
   before a write, compare a page's size and modification time, not its text. A sync tool that
   restores the modification time it synced (as Syncthing and rsync `-t` do) with text of the same

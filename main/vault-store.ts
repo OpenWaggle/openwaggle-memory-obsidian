@@ -31,6 +31,7 @@ import {
   writePageFile,
 } from './vault-files.ts'
 import type { VaultNote } from './vault-notes.ts'
+import type { VaultLogger } from './vault-refresh.ts'
 
 /** How often a new page's name is chosen again when another write took it first. */
 const NAME_ATTEMPTS = 5
@@ -65,17 +66,24 @@ export class PageChangedError extends Error {
 }
 
 /**
- * A save that wrote the note's page but could not remove its old page, which the person changed
- * meanwhile: both now carry the note's ID.
+ * A save that wrote the note's page but could not remove its old page: the person changed it
+ * meanwhile (`changed`), or removing it failed another way. The note is saved either way, and
+ * both pages may carry its ID; the cause says why the old one stayed.
  */
 export class OldPageKeptError extends Error {
   readonly written: string
   readonly kept: string
-  constructor(written: string, kept: string, options?: ErrorOptions) {
-    super(`The note was saved as ${written}, but ${kept} changed meanwhile and was kept.`, options)
+  readonly changed: boolean
+  constructor(written: string, kept: string, options: ErrorOptions & { readonly cause: unknown }) {
+    const changed = options.cause instanceof PageChangedError
+    super(
+      `The note was saved as ${written}, but ${kept} ${changed ? 'changed meanwhile' : 'could not be removed'} and was kept.`,
+      options,
+    )
     this.name = 'OldPageKeptError'
     this.written = written
     this.kept = kept
+    this.changed = changed
   }
 }
 
@@ -128,6 +136,8 @@ export interface StoreContext {
   /** The note IDs more than one agent page of the set carries, with those pages. */
   readonly shared: ReadonlyMap<string, readonly string[]>
   readonly now: number
+  /** Where a write reports a page it left after changing others; silent when not given. */
+  readonly logger?: VaultLogger
 }
 
 function join(folder: string, name: string) {
@@ -277,10 +287,10 @@ async function removeOldPage(
     const mayUndo = content !== null && !overReplaced
     const undo = mayUndo && (await readPageFile(root, written).catch(() => null)) === content
     const undone = undo && (await removePageFile(root, written).catch(() => false))
-    if (!undone && error instanceof PageChangedError) {
-      throw new OldPageKeptError(written, old.page.path, { cause: error })
-    }
-    throw error
+    // Undone, nothing changed, and the error says why; otherwise the note is saved, whatever kept
+    // the old page, so it must not read as a write that changed nothing.
+    if (undone) throw error
+    throw new OldPageKeptError(written, old.page.path, { cause: error })
   }
 }
 
@@ -291,8 +301,17 @@ export interface SaveOutcome {
   readonly touched: readonly string[]
 }
 
-/** Removes the replaced pages still unchanged; a page the person changed meanwhile stays. */
-async function removeReplaced(root: string, replaced: readonly VaultNote[], written: string) {
+/**
+ * Removes the replaced pages still unchanged. The note is written by then, so a page that changed
+ * meanwhile, or that could not be removed, stays and is left out of the replaced notes (logged
+ * unless it changed), rather than failing a save that happened.
+ */
+async function removeReplaced(
+  root: string,
+  replaced: readonly VaultNote[],
+  written: string,
+  logger: VaultLogger | undefined,
+) {
   const removed: VaultNote[] = []
   for (const old of replaced) {
     // The written page may carry a replaced note's path; that note was replaced by the write.
@@ -304,7 +323,12 @@ async function removeReplaced(root: string, replaced: readonly VaultNote[], writ
       await removeAgentPage(root, old, SAVING)
       removed.push(old)
     } catch (error) {
-      if (!(error instanceof PageChangedError)) throw error
+      if (!(error instanceof PageChangedError)) {
+        logger?.warn("A replaced note's page could not be removed after the save; it stays", {
+          path: old.page.path,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
   }
   return removed
@@ -349,7 +373,7 @@ export async function saveAgentNote(
     const content = existing === undefined ? serializeAgentPage(note) : null
     await removeOldPage(context.root, old, written, content, replaced)
   }
-  const removed = await removeReplaced(context.root, replaced, written)
+  const removed = await removeReplaced(context.root, replaced, written, context.logger)
   const outcome: SaveOutcome = {
     path: written,
     replaced: removed.map((held) => held.note.id),
@@ -373,21 +397,29 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
   const readOnly = named.filter((held) => held.owner === 'user')
   if (readOnly.length > 0) throw new ReadOnlyPageError(readOnly)
   for (const held of named) await agentPageNow(context.root, held, DELETING)
-  // A page changed after that check stays, and the pages removed before it stay removed: the
-  // delete answers with the IDs it removed, as the SDK's delete contract lets it. Only when none
-  // went is it refused, since nothing changed then.
+  // A page that changed after that check, became a link, grew or could not be removed stays, and
+  // the removal goes on to the others. Once one page went, the delete answers with the IDs it
+  // removed, as the SDK's delete contract lets it, and OpenWaggle reports only those as removed;
+  // the pages left are logged. Only when none went does the first error escape, a refusal or a
+  // failure, since nothing changed then.
   const deleted: string[] = []
-  let kept: PageChangedError | undefined
+  const left: { readonly path: string; readonly error: unknown }[] = []
   for (const held of named) {
     try {
       await removeAgentPage(context.root, held, DELETING)
       deleted.push(held.note.id)
     } catch (error) {
-      if (!(error instanceof PageChangedError)) throw error
-      kept ??= error
+      left.push({ path: held.page.path, error })
     }
   }
-  if (kept !== undefined && deleted.length === 0) throw kept
+  const [first] = left
+  if (first !== undefined && deleted.length === 0) throw first.error
+  for (const { path, error } of left) {
+    context.logger?.warn("A note's page was left after others of the removal went", {
+      path,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
   return { deleted, touched: named.map((held) => held.page.path) }
 }
 

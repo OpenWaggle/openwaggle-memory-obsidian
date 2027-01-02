@@ -90,6 +90,7 @@ interface VaultContext {
   readonly pages: readonly IndexedPage[]
   readonly noteContext: NoteContext
   readonly now: number
+  readonly logger: VaultLogger
 }
 
 function scopeKey(scope: MemoryProviderScope) {
@@ -153,6 +154,7 @@ function storeContext(context: VaultContext, scope: MemoryProviderScope) {
     notes: notesOf(context, scope),
     shared: sharedNoteIds(context.pages, context.noteContext, scope),
     now: context.now,
+    logger: context.logger,
   }
   return store
 }
@@ -285,6 +287,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
         // Obsidian names a vault after the folder it was opened at, which may be a link to `root`.
         noteContext: { layout, vaultName: vaultNameOf(settings.vaultPath ?? root) },
         now: now(),
+        logger,
       }
       try {
         return await run(context)
