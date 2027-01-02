@@ -228,9 +228,10 @@ asks you before the agent saves a note.
   `"openUrlSchemes": ["obsidian"]`, so OpenWaggle asks you once before it opens Obsidian links.
   OpenWaggle accepts only schemes on its reviewed allow list, which includes `obsidian`.
 - **Database:** the index, the settings, each project's folder and the page backups live in one
-  SQLite database in OpenWaggle's data folder, never in the vault. A newer version of the
-  extension may update it; an older one then leaves it as it is and reports "This vault index was
-  made by a newer version of Obsidian Vault Memory; update the extension." A database a
+  SQLite database in OpenWaggle's data folder, never in the vault. A newer version of the extension
+  may update it; an older one then leaves it as it is and reports "This vault index was made by a
+  newer version of Obsidian Vault Memory; update the extension." An index a newer version built (one
+  that reads pages differently) is left as it is too, and reported the same way. A database a
   development build from before 0.1.0 made (one with a schema version but without the
   `application_id` 0.1.0 sets) is built again in one transaction. That keeps the settings, each
   project's folder (the first of two projects that shared a folder name), the `Projects/` folders

@@ -28,6 +28,28 @@ const INDEX_VERSION_KEY = 'index_version'
  * cuts pages differently raises this, and the index is built again from the vault.
  */
 export const INDEX_VERSION = 1
+
+/**
+ * An index a newer build built (a higher `INDEX_VERSION`), which this one leaves as it is: emptying
+ * it would have the two builds, the app's and the Session Host's, empty it in turn at each operation.
+ */
+export class NewerIndexError extends Error {
+  readonly version: number
+
+  constructor(version: number) {
+    super(
+      'This vault index was built by a newer version of Obsidian Vault Memory; update the extension.',
+    )
+    this.name = 'NewerIndexError'
+    this.version = version
+  }
+}
+
+/** The `INDEX_VERSION` a stored value names, when it is a whole number. */
+function storedIndexVersion(value: string | undefined) {
+  const version = value === undefined ? Number.NaN : Number(value)
+  return Number.isSafeInteger(version) ? version : undefined
+}
 /**
  * How much of a user page's text a note carries as its details. OpenWaggle keeps the first 4,000
  * characters of a note's details and marks the note shortened, so a little more than that keeps
@@ -215,18 +237,31 @@ export class VaultIndex {
     this.db = db
   }
 
-  /**
-   * Empties the index when it was built from another vault than `root`, or by a build whose
-   * `INDEX_VERSION` differs, and drops another vault's kept page backups. Its unsettled ones stay:
-   * they may be the only copy of a page a crash cut short, and are settled only in their own vault,
-   * since each is keyed by its vault. True when it emptied the index.
-   */
-  async useRoot(root: string) {
+  /** `NewerIndexError` when a build with a higher `INDEX_VERSION` built the index. */
+  async refuseNewer() {
+    await this.meta()
+  }
+
+  private async meta() {
     const rows = await this.db.query<MetaRow>('SELECT key, value FROM meta WHERE key IN (?, ?)', [
       ROOT_KEY,
       INDEX_VERSION_KEY,
     ])
     const meta = new Map(rows.map((row) => [row.key, row.value]))
+    const version = storedIndexVersion(meta.get(INDEX_VERSION_KEY))
+    if (version !== undefined && version > INDEX_VERSION) throw new NewerIndexError(version)
+    return meta
+  }
+
+  /**
+   * Empties the index when it was built from another vault than `root`, or by an older build (a
+   * lower `INDEX_VERSION`), and drops another vault's kept page backups. Its unsettled ones stay:
+   * they may be the only copy of a page a crash cut short, and are settled only in their own vault,
+   * since each is keyed by its vault. True when it emptied the index. An index a newer build built
+   * is left as it is: `NewerIndexError`.
+   */
+  async useRoot(root: string) {
+    const meta = await this.meta()
     if (meta.get(ROOT_KEY) === root && meta.get(INDEX_VERSION_KEY) === String(INDEX_VERSION)) {
       return false
     }

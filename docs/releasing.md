@@ -203,6 +203,11 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
 
    A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
    `main/vault-index.ts` instead, which empties the index so it is built again from the vault.
+   The same rule holds for it: the release before it may still be running. That release finds
+   the higher `INDEX_VERSION`, leaves the index as it is and reports the provider unavailable
+   ("built by a newer version … update the extension") until it restarts, rather than emptying
+   it, which would have the two builds empty and rebuild it in turn at every operation. So never
+   lower `INDEX_VERSION`, and raise it only in a release.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.
 3. Tag the merged commit and push the tag (an admin, per step 6):
 

@@ -498,6 +498,7 @@ export function createVaultProvider(options: VaultProviderOptions) {
     getStatus: async () => {
       try {
         const opened = openDatabase()
+        await opened.index.refuseNewer()
         await openVaultRoot((await readSettings(opened.db)).vaultPath)
         const status: MemoryProviderStatus = { state: 'ready' }
         return status

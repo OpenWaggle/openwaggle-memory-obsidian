@@ -12,7 +12,7 @@ import {
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import { putPageBytes } from '../main/vault-files.ts'
-import { INDEX_VERSION } from '../main/vault-index.ts'
+import { INDEX_VERSION, NewerIndexError } from '../main/vault-index.ts'
 import type { WatchVault } from '../main/vault-watch.ts'
 import {
   NOW,
@@ -401,6 +401,28 @@ describe('an index another release built', () => {
     expect(await vault.db.query("SELECT value FROM meta WHERE key = 'index_version'")).toEqual([
       { value: String(INDEX_VERSION) },
     ])
+  })
+
+  it('is left as it is when a newer build built it, and the provider says to update', async () => {
+    const vault = await testVault({ watch: QUIET_WATCH })
+    vaults.push(vault)
+    await vault.write('Travel.md', 'Window seat.')
+    await vault.list()
+    // What a newer build, still running in the app or the Session Host, left.
+    const newer = String(INDEX_VERSION + 1)
+    await vault.db.run("UPDATE meta SET value = ? WHERE key = 'index_version'", [newer])
+    const message =
+      'This vault index was built by a newer version of Obsidian Vault Memory; update the extension.'
+
+    await expect(vault.list()).rejects.toThrow(new NewerIndexError(INDEX_VERSION + 1))
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(message)
+    expect(await vault.provider.getStatus?.()).toEqual({ state: 'unavailable', message })
+    // Not emptied, so the newer build does not build it again at its next operation.
+    expect(await vault.db.query('SELECT path FROM pages')).toEqual([{ path: 'Travel.md' }])
+    expect(await vault.db.query("SELECT value FROM meta WHERE key = 'index_version'")).toEqual([
+      { value: newer },
+    ])
+    expect(await vault.pages()).toEqual(['Travel.md'])
   })
 })
 
