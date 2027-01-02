@@ -144,8 +144,9 @@ const VAULT_SCHEMA: readonly string[] = [
 ]
 
 /**
- * The schema's migrations. Version 1 is 0.1.0's and never changes, since installed databases
- * already have it; a later schema change is a new migration appended here, which the Host applies
+ * The schema's migrations. Version 1 is 0.1.0's and is frozen from the `v0.1.0` tag on, since
+ * installed databases then have it (its sha256 is pinned in `tests/database.test.ts`); a later
+ * schema change is a new migration appended here, which the Host applies
  * to a database that has version 1 the usual way.
  */
 export const VAULT_MIGRATIONS: readonly ExtensionSqliteMigration[] = [

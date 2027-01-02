@@ -573,9 +573,10 @@ describe('a development database another process builds again while this one rea
 })
 
 describe("0.1.0's version 1", () => {
-  it('never changes, since installed databases already have it', () => {
-    // Changing version 1 breaks every database 0.1.0 made: append a migration instead
-    // (docs/releasing.md). This hash changes only when version 1 does.
+  it('is frozen from the v0.1.0 tag on, since installed databases then have it', () => {
+    // From the v0.1.0 tag on, changing version 1 breaks every database 0.1.0 made: append a
+    // migration instead (docs/releasing.md). Before the tag, version 1 may still change, and this
+    // hash is updated on purpose with it.
     const hash = createHash('sha256').update(JSON.stringify(VAULT_MIGRATIONS[0])).digest('hex')
 
     expect(VAULT_MIGRATIONS[0]?.version).toBe(1)
