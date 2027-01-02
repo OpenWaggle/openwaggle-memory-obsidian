@@ -8,6 +8,7 @@ import type {
 import { createHash } from 'node:crypto'
 import { activate } from '../main/activate.ts'
 import { INDEX_VERSION, NewerIndexError, VaultIndex } from '../main/vault-index.ts'
+import { Database } from 'bun:sqlite'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -917,5 +918,25 @@ describe('an index a newer build stamps while this build empties it', () => {
       { key: 'index_version', value: newerVersion },
       { key: 'root', value: '/Users/me/Vault' },
     ])
+  })
+})
+
+describe("the test SQLite's transaction", () => {
+  it("takes the write lock before its first statement, as the Host's IMMEDIATE one does", async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const created = createTestSqlite({ folder })
+    sqlites.push(created)
+    const db = await openVaultDatabase(created)
+    // Another process holds the write lock.
+    const other = new Database(created.fileOf(VAULT_DATABASE))
+    other.run('BEGIN IMMEDIATE')
+    try {
+      // A deferred transaction of reads alone would run; an IMMEDIATE one cannot start.
+      await expect(db.transaction([{ sql: 'SELECT 1' }])).rejects.toThrow(/locked|busy/i)
+    } finally {
+      other.run('ROLLBACK')
+      other.close()
+    }
   })
 })

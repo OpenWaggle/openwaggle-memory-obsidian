@@ -1,6 +1,6 @@
 /**
  * `sdk.sqlite` for tests, over `bun:sqlite` (SQLite with FTS5), with the contract OpenWaggle's
- * Host gives an extension: `open` by name, `query`, `get`, `run`, an atomic `transaction`, and
+ * Host gives an extension: `open` by name, `query`, `get`, `run`, an atomic `IMMEDIATE` `transaction`, and
  * numbered `migrate` steps applied once each.
  */
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
@@ -61,10 +61,11 @@ function handleOf(name: string, db: Database, options: HandleOptions) {
         .query(sql)
         .get(...bindings(params)) ?? undefined) as Row | undefined,
     run: async (sql, params) => run(sql, params),
+    // IMMEDIATE, as the Host's: the write lock is taken before the first statement, reads included.
     transaction: async (statements) =>
-      open().transaction(() =>
-        statements.map((statement) => run(statement.sql, statement.params)),
-      )(),
+      open()
+        .transaction(() => statements.map((statement) => run(statement.sql, statement.params)))
+        .immediate(),
     migrate: async (migrations) => {
       // As OpenWaggle's Host does (`options.host`): by `PRAGMA user_version`, each version in its
       // own transaction.
