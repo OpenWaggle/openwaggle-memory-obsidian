@@ -119,13 +119,13 @@ move it out, it becomes your page, read-only to the agent. Keys you or Obsidian 
 the agent rewrites the page.
 
 An edit you make while the agent writes wins. (A correction replaces the page's whole text, so what
-you added to it earlier goes with the old note.) Before every write the agent walks the vault, and right before it
-replaces, renames, removes or pins one of its pages it reads the page again. If you changed the
-page since (new text, `memory-id` removed, front matter that no longer parses, `openwaggle:
-never`), or removed it, the agent leaves it as it is and the write fails with "changed while
-OpenWaggle was …; try again". A pin is written from the page as it is then, so a paragraph you
-added stays. When the agent replaces one note with another and you change the old page in the
-moment between, the old page stays.
+you added to it earlier goes with the old note.) Before every write the agent walks the vault, and
+right before it replaces, renames, removes or pins one of its pages it reads the page again. If you
+changed the page since (new text, `memory-id` removed, front matter that no longer parses,
+`openwaggle: never`), or removed it, the agent leaves it as it is and the write is refused with
+"`<page>` changed in the vault while OpenWaggle was …, so it was left as it is. Try again." A pin is
+written from the page as it is then, so a paragraph you added stays. When the agent replaces one
+note with another and you change the old page in the moment between, the old page stays.
 
 When two pages in the agent's folder carry the same `memory-id`, as Obsidian's **Make a copy** and
 a sync tool's conflict copies do, the page itself reads as the note and the copy as your page (`Tea.md`

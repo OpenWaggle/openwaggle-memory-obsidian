@@ -3,7 +3,7 @@
  * a reason of one line, at most 300 characters, that never holds the vault's own path.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { MemoryProviderRefusedError } from '@openwaggle/extension-sdk'
 import {
@@ -140,6 +140,13 @@ describe('the reason of a refusal', () => {
     expect(pageName(LONG)).toEndWith('And a long page name .md')
     const many = new SharedIdError('n_1', [`A/${LONG}`, `B/${LONG}`, `C/${LONG}`])
     expect(refusalReason(many, 'save')).toStartWith('Pages of the vault carry the same note ID')
+  })
+
+  it('of a page changed meanwhile is the one the README quotes', async () => {
+    const readme = await readFile(path.join(import.meta.dirname, '..', 'README.md'), 'utf8')
+    const quoted = refusalReason(new PageChangedError('`<page>`', '…'), 'save')
+
+    expect(readme.replaceAll(/\s+/g, ' ')).toContain(`"${quoted}"`)
   })
 
   it('is undefined for a failure, which OpenWaggle shows as a general message', () => {
