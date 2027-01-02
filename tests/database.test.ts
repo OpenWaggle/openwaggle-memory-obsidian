@@ -18,6 +18,8 @@ import {
   VAULT_APPLICATION_ID,
   VAULT_DATABASE,
   VAULT_MIGRATIONS,
+  isVersionGuardFailure,
+  versionGuard,
 } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 
@@ -229,6 +231,7 @@ const NEXT_MIGRATIONS = [
     version: 2,
     name: 'a later release',
     sql: [
+      ...versionGuard(1),
       'CREATE TABLE notes_pinned (id TEXT PRIMARY KEY)',
       'ALTER TABLE pages ADD COLUMN extra TEXT',
     ],
@@ -745,5 +748,44 @@ describe("a newer release that commits in the Host's gap before version 1 is wri
     expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
     // The newer release opens it again as its own.
     expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
+  })
+})
+
+/** Runs the guard of the migration after `previous` on its own. */
+async function guarded(db: ExtensionSqliteDatabase, previous: number) {
+  return db.transaction(versionGuard(previous).map((sql) => ({ sql })))
+}
+
+describe('the guard a migration begins with', () => {
+  it("is version 1's for version 1, word for word", () => {
+    const [createTable, insert, drop] = versionGuard(0)
+
+    expect(createTable).toContain(
+      'CONSTRAINT another_process_set_up_this_database_first CHECK (version = 0)',
+    )
+    expect([insert, drop]).toEqual([
+      'INSERT INTO temp.version_1_guard SELECT user_version FROM pragma_user_version',
+      'DROP TABLE temp.version_1_guard',
+    ])
+    expect([VAULT_MIGRATIONS[0]?.sql].flat().slice(0, 3)).toEqual([...versionGuard(0)])
+  })
+
+  it('lets a later migration run only on the version before it, under its own name', async () => {
+    const created = sqlite()
+    const db = await openVaultDatabase(created)
+
+    // At version 1, version 2's guard passes, and version 1's (copied by mistake) would not.
+    await guarded(db, 1)
+    await expect(guarded(db, 0)).rejects.toThrow('another_process_set_up_this_database_first')
+
+    await openVaultDatabase(created, NEXT_MIGRATIONS)
+    const failure = await guarded(db, 1).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe(
+      'CHECK constraint failed: another_process_migrated_this_database_to_2_first',
+    )
+    expect(isVersionGuardFailure(failure)).toBe(true)
+    expect(isVersionGuardFailure(new Error('CHECK constraint failed: something_else'))).toBe(false)
+    expect(await userVersion(db)).toBe(2)
   })
 })

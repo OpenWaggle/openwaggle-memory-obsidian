@@ -36,21 +36,45 @@ export const VAULT_SETTINGS_SECTION_ID = 'obsidian.settings'
  */
 export const VAULT_APPLICATION_ID = 0x4f_57_56_4d
 
+/** The guard constraint of the migration to `version`; `isVersionGuardFailure` knows each one. */
+export function versionGuardName(version: number) {
+  return version === 1
+    ? 'another_process_set_up_this_database_first'
+    : `another_process_migrated_this_database_to_${String(version)}_first`
+}
+
+const VERSION_GUARD_FAILURE =
+  /CHECK constraint failed: another_process_(?:set_up_this_database|migrated_this_database_to_\d+)_first/
+
 /**
- * The first statements of version 1: the migration fails, in its own transaction, when the file
- * already has a version. A Host may read `user_version` before it takes the write lock, so another
- * process may commit in between: the same release setting up a new file, or a newer release
- * migrating it. Without this, version 1 would run over that file and set its version back to 1.
- * The failure leaves the file as it was; `openVaultDatabase` then reads the state again.
+ * The first statements of the migration to `previous + 1`: it fails, in its own transaction,
+ * unless the file is at `previous` (`CHECK (version = <previous>)`, under the constraint
+ * `name`). A Host may read `user_version` before it takes the write lock, so another process may
+ * commit in between: the same release setting up a new file or applying the same migration, or
+ * a newer release migrating it. Without the guard, the migration would run over that file and
+ * set its version back. The failure leaves the file as it was; `openVaultDatabase` then reads the
+ * state again.
  */
-const VERSION_1_GUARD: readonly string[] = [
-  `CREATE TEMP TABLE IF NOT EXISTS version_1_guard (
+export function versionGuard(previous: number, name = versionGuardName(previous + 1)) {
+  const table = `version_${String(previous + 1)}_guard`
+  const guard: readonly string[] = [
+    `CREATE TEMP TABLE IF NOT EXISTS ${table} (
     version INTEGER NOT NULL,
-    CONSTRAINT another_process_set_up_this_database_first CHECK (version = 0)
+    CONSTRAINT ${name} CHECK (version = ${String(previous)})
   )`,
-  'INSERT INTO temp.version_1_guard SELECT user_version FROM pragma_user_version',
-  'DROP TABLE temp.version_1_guard',
-]
+    `INSERT INTO temp.${table} SELECT user_version FROM pragma_user_version`,
+    `DROP TABLE temp.${table}`,
+  ]
+  return guard
+}
+
+/** Whether `error` is a migration's guard failing: another process migrated the file first. */
+export function isVersionGuardFailure(error: unknown) {
+  return error instanceof Error && VERSION_GUARD_FAILURE.test(error.message)
+}
+
+/** Version 1's guard; the same text as the literal 0.1.0 shipped, which the sha256 pin checks. */
+const VERSION_1_GUARD = versionGuard(0)
 
 /**
  * The schema of 0.1.0, the first release. Its tables are made `IF NOT EXISTS`, so a file left
