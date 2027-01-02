@@ -276,14 +276,21 @@ asks you before the agent saves a note.
   them shifted.
 - **A write can still overwrite an edit made in the same instant.** Before a pin, or before the
   agent replaces, renames or removes one of its pages, the page's size and modification time are
-  checked again, and the write is refused if they changed, but an edit saved between that check
-  and the write (a few milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync
-  tool's history, are the way back. If you change a page in the instant the agent renames it onto a page it
-  also replaces, the save fails with the replaced note already gone and both pages carrying one
-  `memory-id`; delete one of them. The same holds when the page a note moves from changes in that
-  instant: the note is saved at its new page, the changed page stays, and the reason names both.
-  When the agent removes several notes and one page changes meanwhile, the others are removed and
-  only they are reported removed.
+  checked again, and the write is refused if they changed, but an edit saved between that check and
+  the write (a few milliseconds) is overwritten. Obsidian's File recovery snapshots, or a sync
+  tool's history, are the way back. If you change a page in the instant the agent renames it onto a
+  page it also replaces, the save fails with the replaced note already gone and both pages carrying
+  one `memory-id`; delete one of them. The same holds when the page a note moves from changes in
+  that instant: the note is saved at its new page, the changed page stays, and the reason names
+  both. When the agent removes several notes and one page changes meanwhile, the others are removed
+  and only they are reported removed.
+- **A change that keeps a page's size and modification time goes unseen.** The walk, and the check
+  before a write, compare a page's size and modification time, not its text. A sync tool that
+  restores the modification time it synced (as Syncthing and rsync `-t` do) with text of the same
+  size, or an edit on a FAT or exFAT drive (which keep modification times to 2 seconds) that keeps
+  the size within those 2 seconds, isn't noticed: search shows the earlier text until the page
+  changes again, and the agent correcting or removing one of its pages can replace or remove the
+  edit. A pin still writes to the page as it is then.
 - **A very large vault can miss the first Session.** The first index reads every page of the
   vault. OpenWaggle starts building it when the extension starts, but on a very large vault a
   Session that starts before it is done gets neither the pinned pages nor search results, since

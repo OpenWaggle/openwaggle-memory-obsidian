@@ -68,6 +68,8 @@ passage that matched, but not from file and folder names.
 - A pin, or a change to one of the agent's pages, can overwrite an edit to the same page saved
   within milliseconds of it, and a page emptied within 10 seconds of a failed pin can get its
   earlier text back.
+- A change that keeps a page's size and modification time goes unseen, as from a sync tool that
+  restores modification times or on a FAT drive, which keeps them to 2 seconds.
 - On a very large vault, the first Session can start before the first index is built, without
   the pinned pages or search.
 - A new page can appear empty for an instant, or stay empty after a crash at that moment.
