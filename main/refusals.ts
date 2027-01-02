@@ -10,6 +10,7 @@
  * out of the vault stays a failure.
  */
 import { MemoryProviderRefusedError } from '@openwaggle/extension-sdk'
+import { AGENT_PAGE_ID } from '../shared/agent-page.ts'
 import {
   LinkedFolderError,
   NotRegularFileError,
@@ -80,8 +81,7 @@ function readOnlyReason(error: ReadOnlyPageError, write: RefusedWrite) {
 }
 
 function sharedReason(error: SharedIdError) {
-  const what =
-    'carry the same note ID, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changed none of them. Delete one copy, or remove memory-id from it in Obsidian, then try again.'
+  const what = `carry the same note ID, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changed none of them. Delete one copy, or remove "${AGENT_PAGE_ID}" from it in Obsidian, then try again.`
   return fitted(`${listed(error.paths)} ${what}`, `Pages of the vault ${what}`)
 }
 
@@ -107,8 +107,8 @@ export function refusalReason(error: unknown, write: RefusedWrite) {
   if (error instanceof OldPageKeptError) {
     // The save did change the vault, so the reason says what it wrote as well as what it kept.
     return fitted(
-      `The note was saved as ${pageName(error.written)}, but ${pageName(error.kept)} changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.`,
-      'The note was saved, but its old page changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.',
+      `The note was saved as ${pageName(error.written)}, but ${pageName(error.kept)} changed in the vault meanwhile and was kept. If both still carry its "${AGENT_PAGE_ID}", delete the one not needed in Obsidian.`,
+      `The note was saved, but its old page changed in the vault meanwhile and was kept. If both still carry its "${AGENT_PAGE_ID}", delete the one not needed in Obsidian.`,
     )
   }
   if (error instanceof PageTooLargeError) {

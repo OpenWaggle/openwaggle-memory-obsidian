@@ -24,7 +24,7 @@ import {
   readEarlierAgentPage,
 } from './agent-page.ts'
 import { spliceFrontmatter } from './frontmatter-edit.ts'
-import { ALWAYS, LOAD_PROPERTY, NEVER, pinEdit } from './page-pin.ts'
+import { ALWAYS, LOAD_PROPERTY, LOAD_PROPERTY_NAMED, NEVER, pinEdit } from './page-pin.ts'
 import { frontmatterValue, splitHeader } from './yaml-header.ts'
 
 const OPENING_FENCE = /^---[ \t]*\r?\n/
@@ -177,7 +177,7 @@ function headerProperties(yaml: string) {
   const { value } = parsed
   if (value === null || value === undefined) {
     throw new PagePinError(
-      `Its front matter holds no properties, only comments or an empty value. Change ${LOAD_PROPERTY} in Obsidian instead.`,
+      `Its front matter holds no properties, only comments or an empty value. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
     )
   }
   if (typeof value !== 'object' || Array.isArray(value)) {
@@ -213,7 +213,7 @@ export function withPagePin(content: string, pinned: boolean) {
   const yaml = spliceFrontmatter(header.yaml, [pinEdit(pinned)])
   if (yaml === null) {
     throw new PagePinError(
-      `Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change ${LOAD_PROPERTY} in Obsidian instead.`,
+      `Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
     )
   }
   if (!pinned && yaml.trim() === '') return header.rest

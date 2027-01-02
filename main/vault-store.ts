@@ -17,6 +17,7 @@ import { type AgentNote, rewriteAgentPage, serializeAgentPage } from '../shared/
 import { foldPath } from '../shared/layout.ts'
 import { isNeverPage, PagePinError, readVaultPage, withPagePin } from '../shared/page-file.ts'
 import { pageFileStem, pageTitle, uniquePageFileName } from '../shared/page-names.ts'
+import { LOAD_PROPERTY, NEVER } from '../shared/page-pin.ts'
 import { rewriteUserPage } from './page-backup.ts'
 import {
   folderFileNames,
@@ -394,7 +395,9 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
 function userPagePin(pinned: boolean) {
   return (content: string) => {
     if (isNeverPage(content)) {
-      throw new PagePinError('It is now marked openwaggle: never, so Memory leaves it out.')
+      throw new PagePinError(
+        `It is now marked "${LOAD_PROPERTY}: ${NEVER}", so Memory leaves it out.`,
+      )
     }
     return withPagePin(content, pinned)
   }

@@ -284,7 +284,9 @@ describe("pinning the user's page (decision 24)", () => {
 
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'Café.md', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('Café.md cannot be pinned. Its text is not UTF-8')
+    ).rejects.toThrow(
+      'Café.md cannot be pinned. Its text is not UTF-8, and writing the pin would change its other characters. Change "openwaggle" in Obsidian instead.',
+    )
     expect(new Uint8Array(await readFile(vault.file('Café.md')))).toEqual(bytes)
   })
 })

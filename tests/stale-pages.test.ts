@@ -331,7 +331,7 @@ describe('a page that changes between the walk and the write', () => {
     // The save changed the vault, so its refusal says what it wrote as well as what it kept.
     expect(error).toBeInstanceOf(OldPageKeptError)
     expect(refusalReason(error, 'save')).toBe(
-      'The note was saved as OpenWaggle/Projects/app/Prefers coffee.md, but OpenWaggle/Prefers tea.md changed in the vault meanwhile and was kept. If both still carry its memory-id, delete the one not needed in Obsidian.',
+      'The note was saved as OpenWaggle/Projects/app/Prefers coffee.md, but OpenWaggle/Prefers tea.md changed in the vault meanwhile and was kept. If both still carry its "memory-id", delete the one not needed in Obsidian.',
     )
     expect(await vault.exists('OpenWaggle/Projects/app/Prefers coffee.md')).toBe(true)
     expect(await vault.read(TEA)).toBe(edited)
@@ -367,10 +367,10 @@ describe('a page that changes between the walk and the write', () => {
     await vault.write('Diary/a.md', never)
 
     await expect(setNoteLoad(store, 'Diary/a.md', 'always')).rejects.toThrow(
-      'It is now marked openwaggle: never',
+      'It is now marked "openwaggle: never"',
     )
     await expect(setNoteLoad(store, 'Diary/a.md', 'on-demand')).rejects.toThrow(
-      'It is now marked openwaggle: never',
+      'It is now marked "openwaggle: never"',
     )
     expect(await vault.read('Diary/a.md')).toBe(never)
   })
@@ -430,7 +430,7 @@ describe('two pages with one note ID, as Make a copy or a sync conflict leaves',
     const original = await vault.read(TEA)
 
     await expect(write(vault)).rejects.toThrow(
-      `${TEA} and ${COPY} carry the same note ID, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changed none of them. Delete one copy, or remove memory-id from it in Obsidian, then try again.`,
+      `${TEA} and ${COPY} carry the same note ID, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changed none of them. Delete one copy, or remove "memory-id" from it in Obsidian, then try again.`,
     )
     expect(await vault.pages()).toEqual([COPY, TEA])
     expect(await vault.read(TEA)).toBe(original)

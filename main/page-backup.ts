@@ -16,6 +16,7 @@
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { lstat } from 'node:fs/promises'
 import { PagePinError } from '../shared/page-file.ts'
+import { LOAD_PROPERTY_NAMED } from '../shared/page-pin.ts'
 import {
   absolutePath,
   BYTE_ORDER_MARK,
@@ -174,7 +175,7 @@ function utf8Text(bytes: Uint8Array) {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch (error) {
     throw new PagePinError(
-      'Its text is not UTF-8, and writing the pin would change its other characters. Change openwaggle in Obsidian instead.',
+      `Its text is not UTF-8, and writing the pin would change its other characters. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
       { cause: error },
     )
   }
@@ -208,7 +209,7 @@ export async function rewriteUserPage(input: {
   const before = await pageStat(input.root, input.path)
   if (before !== null && before.size > VAULT_PAGE_MAX_BYTES) {
     throw new PagePinError(
-      'It is larger than 2 MB, so OpenWaggle does not change it. Change openwaggle in Obsidian instead.',
+      `It is larger than 2 MB, so OpenWaggle does not change it. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
     )
   }
   const original = await readPageBytes(input.root, input.path)

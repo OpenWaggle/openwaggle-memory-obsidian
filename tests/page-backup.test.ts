@@ -295,7 +295,9 @@ describe('a page of the person that grew past 2 MB since the vault was read', ()
         edit: (content) => `${PINNED}${content}`,
         now: Date.now(),
       }),
-    ).rejects.toThrow('larger than 2 MB')
+    ).rejects.toThrow(
+      'It is larger than 2 MB, so OpenWaggle does not change it. Change "openwaggle" in Obsidian instead.',
+    )
 
     expect(await vault.read('Travel.md')).toBe(grown)
     expect(await backups(vault)).toEqual([])

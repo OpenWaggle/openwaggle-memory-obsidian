@@ -186,7 +186,7 @@ describe('a write the provider refuses', () => {
       vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
     ).rejects.toThrow(
       new MemoryProviderRefusedError(
-        'Travel.md cannot be pinned. Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change openwaggle in Obsidian instead.',
+        'Travel.md cannot be pinned. Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change "openwaggle" in Obsidian instead.',
       ),
     )
   })
