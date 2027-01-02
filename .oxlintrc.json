@@ -7,7 +7,7 @@
     "perf": "warn"
   },
   "rules": {
-    "no-console": ["error", { "allow": ["debug", "warn", "error"] }],
+    "no-console": ["error", { "allow": ["warn", "error"] }],
     "eqeqeq": "error",
     "no-var": "error",
     "prefer-const": "error",
@@ -21,6 +21,10 @@
     "oxc/no-map-spread": "off"
   },
   "overrides": [
+    {
+      "files": ["main/activate.ts"],
+      "rules": { "no-console": ["error", { "allow": ["debug", "warn", "error"] }] }
+    },
     {
       "files": ["scripts/**", "tests/**"],
       "rules": { "no-console": "off" }

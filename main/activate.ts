@@ -8,10 +8,16 @@ import { isVersionGuardFailure, openVaultDatabase, VAULT_PROVIDER_ID } from '../
 import { createVaultProvider, type VaultDatabase } from './vault-provider.ts'
 import type { VaultLogger } from './vault-refresh.ts'
 
-/** Warnings name pages by path only, never their text. */
+/**
+ * The extension's one place that writes to the console, since the SDK gives a main module no
+ * logger. Messages name pages by path only, never their text.
+ */
 const logger: VaultLogger = {
   warn: (message, details) => {
     console.warn(`[memory-obsidian] ${message}`, details)
+  },
+  debug: (message, details) => {
+    console.debug(`[memory-obsidian] ${message}`, details)
   },
 }
 
@@ -22,8 +28,8 @@ const logger: VaultLogger = {
 function logFirstFailure(error: unknown) {
   const details = { error: error instanceof Error ? error.message : String(error) }
   if (isVersionGuardFailure(error)) {
-    console.debug(
-      '[memory-obsidian] Another process set up or migrated the vault index first; opening it again',
+    logger.debug(
+      'Another process set up or migrated the vault index first; opening it again',
       details,
     )
     return

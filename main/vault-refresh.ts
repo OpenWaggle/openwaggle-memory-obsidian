@@ -15,12 +15,16 @@ import type { VaultLayout } from '../shared/layout.ts'
 /** Pages read at once when many changed, as on the first walk of a vault. */
 const READ_CONCURRENCY = 16
 
-/** Where the provider reports what it skipped, by path only: never a page's text. */
+/**
+ * Where the provider reports what it skipped, by path only: never a page's text. `debug` is for
+ * what is expected and needs no attention, such as another process setting up the index first.
+ */
 export interface VaultLogger {
   readonly warn: (message: string, details: Readonly<Record<string, unknown>>) => void
+  readonly debug: (message: string, details: Readonly<Record<string, unknown>>) => void
 }
 
-export const SILENT_LOGGER: VaultLogger = { warn: () => undefined }
+export const SILENT_LOGGER: VaultLogger = { warn: () => undefined, debug: () => undefined }
 
 function fileName(pagePath: string) {
   return pagePath.slice(pagePath.lastIndexOf('/') + 1)
