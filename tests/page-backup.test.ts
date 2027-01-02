@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmod, readFile, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { MemoryProviderRefusedError } from '@openwaggle/extension-sdk'
+import { vaultFileSystem } from '../main/vault-files.ts'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { rewriteUserPage } from '../main/page-backup.ts'
@@ -21,7 +23,10 @@ async function vaultWith(now: () => number = () => Date.now() + MINUTE_MS) {
   return vault
 }
 
+const realLstat = vaultFileSystem.lstat
+
 afterEach(async () => {
+  vaultFileSystem.lstat = realLstat
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
 })
 
@@ -295,9 +300,37 @@ describe('a page of the person that grew past 2 MB since the vault was read', ()
         edit: (content) => `${PINNED}${content}`,
         now: Date.now(),
       }),
-    ).rejects.toThrow('larger than 2 MB')
+    ).rejects.toThrow(
+      'It is larger than 2 MB, so OpenWaggle does not change it. Change "openwaggle" in Obsidian instead.',
+    )
 
     expect(await vault.read('Travel.md')).toBe(grown)
+    expect(await backups(vault)).toEqual([])
+  })
+})
+
+describe('a page of the person removed while its pin is written', () => {
+  it('is refused as gone, not reported pinned, and leaves no backup or page', async () => {
+    const vault = await vaultWith()
+    await vault.write('Travel.md', ORIGINAL)
+    await vault.list()
+    // The pin reads the page, then looks at it again to write it: it is removed in between.
+    let looks = 0
+    vaultFileSystem.lstat = async (file) => {
+      if (file.endsWith('Travel.md') && (looks += 1) === 2) await rm(file)
+      return realLstat(file)
+    }
+
+    const error = await vault.provider
+      .setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL })
+      .catch((caught: unknown) => caught)
+
+    expect(looks).toBeGreaterThanOrEqual(2)
+    expect(error).toBeInstanceOf(MemoryProviderRefusedError)
+    expect((error as MemoryProviderRefusedError).reason).toStartWith(
+      'That note is no longer in the vault',
+    )
+    expect(await vault.exists('Travel.md')).toBe(false)
     expect(await backups(vault)).toEqual([])
   })
 })

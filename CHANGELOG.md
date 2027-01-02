@@ -13,10 +13,11 @@ folder without Obsidian's own `.obsidian` folder is refused.
   page's title and the part of the page that matched.
 - **Pinned pages are there at the start of every Session,** with their first 4,000 characters.
   OpenWaggle 1.0.0-beta.58 and earlier load only their titles. Click **Pin** on a page in Settings >
-  Memory, or add `openwaggle: always` to its front matter. **Pin** adds that one line and
-  **Unpin** removes it, changing nothing else on the page. When a page's front matter is written
-  in a form that can't be changed one line at a time, such as `{title: x}`, they say so and leave
-  the page alone.
+  Memory, or add `openwaggle: always` to its front matter. On a page you wrote, **Pin** adds that
+  one line and **Unpin** removes it, changing nothing else on the page. On one of the agent's pages
+  they also write its front matter in the current layout, keeping its line endings and the text
+  below the front matter as they are. When a page's front matter is written in a form that can't be
+  changed one line at a time, such as `{title: x}`, they say so and leave the page alone.
 - **The agent writes only its own pages,** in an `OpenWaggle/` folder at the top of the vault. Each
   page is named after the note it holds and opens in Obsidian as that note, with its details below
   and short properties Obsidian shows as text and dates. You can edit, rename or move these pages
@@ -30,6 +31,10 @@ folder without Obsidian's own `.obsidian` folder is refused.
   asks extensions for a project's notes; the current one uses them for Personal notes only.
 - **Notes open in Obsidian.** Each note links to its page in Obsidian. OpenWaggle asks you once
   before it opens Obsidian links.
+- **A refused change says why.** When the agent can't change a page (one you wrote, one you
+  changed a moment ago, a note two pages carry, or a vault folder that is missing or not set up),
+  OpenWaggle 1.0.0-beta.59 and later show you and the agent a one-line reason and what to do
+  about it.
 - **Changes you make in Obsidian show up on their own,** within a few seconds. Obsidian doesn't
   need to be running, and no Obsidian plugin is needed.
 
@@ -53,8 +58,8 @@ passage that matched, but not from file and folder names.
 
 ### Known limits
 
-- The current OpenWaggle shows that a change was refused, but not the extension's reason, which is
-  in OpenWaggle's log.
+- OpenWaggle 1.0.0-beta.58 and earlier show only a general "refused" message when the extension
+  refuses a change; the reason is in OpenWaggle's log.
 - If the app and its Session Host correct the same agent page within the same few milliseconds,
   the later correction wins. A pin is never undone by the other process.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages
@@ -63,6 +68,8 @@ passage that matched, but not from file and folder names.
 - A pin, or a change to one of the agent's pages, can overwrite an edit to the same page saved
   within milliseconds of it, and a page emptied within 10 seconds of a failed pin can get its
   earlier text back.
+- A change that keeps a page's size and modification time goes unseen, as from a sync tool that
+  restores modification times or on a FAT drive, which keeps them to 2 seconds.
 - On a very large vault, the first Session can start before the first index is built, without
   the pinned pages or search.
 - A new page can appear empty for an instant, or stay empty after a crash at that moment.

@@ -4,15 +4,37 @@
  * meaning indexing, and closes the database.
  */
 import type { ExtensionMainActivate, ExtensionSqliteSdk } from '@openwaggle/extension-sdk'
-import { openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
+import { isVersionGuardFailure, openVaultDatabase, VAULT_PROVIDER_ID } from '../shared/database.ts'
 import { createVaultProvider, type VaultDatabase } from './vault-provider.ts'
 import type { VaultLogger } from './vault-refresh.ts'
 
-/** Warnings name pages by path only, never their text. */
+/**
+ * The extension's one place that writes to the console, since the SDK gives a main module no
+ * logger. Messages name pages by path only, never their text.
+ */
 const logger: VaultLogger = {
   warn: (message, details) => {
     console.warn(`[memory-obsidian] ${message}`, details)
   },
+  debug: (message, details) => {
+    console.debug(`[memory-obsidian] ${message}`, details)
+  },
+}
+
+/**
+ * A first open that failed: at debug when a migration's guard failed, which is expected when the
+ * app and its Session Host set up or migrate the file at once; at warn otherwise.
+ */
+function logFirstFailure(error: unknown) {
+  const details = { error: error instanceof Error ? error.message : String(error) }
+  if (isVersionGuardFailure(error)) {
+    logger.debug(
+      'Another process set up or migrated the vault index first; opening it again',
+      details,
+    )
+    return
+  }
+  logger.warn('Opening the vault index failed once; trying again', details)
 }
 
 async function openDatabase(sqlite: ExtensionSqliteSdk | undefined) {
@@ -23,11 +45,7 @@ async function openDatabase(sqlite: ExtensionSqliteSdk | undefined) {
     } satisfies VaultDatabase
   }
   try {
-    const db = await openVaultDatabase(sqlite, undefined, (error) => {
-      logger.warn('Opening the vault index failed once; trying again', {
-        error: error instanceof Error ? error.message : String(error),
-      })
-    })
+    const db = await openVaultDatabase(sqlite, undefined, logFirstFailure)
     return { kind: 'open', db } satisfies VaultDatabase
   } catch (error) {
     return {

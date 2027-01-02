@@ -12,7 +12,7 @@
  * (`placeNewPage`). A hard link is a regular file, read and written like any page.
  */
 import { randomUUID } from 'node:crypto'
-import type { Stats } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import {
   lstat,
   mkdir,
@@ -30,8 +30,14 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { arePagesLeftOut, isFolderLeftOut, type VaultLayout } from '../shared/layout.ts'
 import { isPageFile } from '../shared/page-names.ts'
 
-/** The call that puts a new page in place, which tests replace to act right before or after it. */
-export const vaultFileSystem = { rename }
+/**
+ * The file calls a test replaces to act between two steps of a write: `rename` puts a finished
+ * page in place, and `lstat` is the look at a page right before it is read, rewritten or removed.
+ */
+export const vaultFileSystem = {
+  rename,
+  lstat: (file: string): Promise<Stats> => lstat(file),
+}
 
 /** What a rename answers on Windows while another program has the file open. */
 const HELD_OPEN = new Set(['EPERM', 'EBUSY', 'EACCES'])
@@ -54,6 +60,28 @@ export class VaultUnavailableError extends Error {
     super(message, options)
     this.name = 'VaultUnavailableError'
     this.state = state
+  }
+}
+
+/** What is at a page's path is not a regular file any more (a link or a folder). */
+export class NotRegularFileError extends Error {
+  readonly path: string
+  constructor(pagePath: string) {
+    super(`${pagePath} is not a regular file in the vault.`)
+    this.name = 'NotRegularFileError'
+    this.path = pagePath
+  }
+}
+
+/** A page too large to rewrite, so a rewrite never replaces a page it could not read. */
+export class PageTooLargeError extends Error {
+  readonly path: string
+  constructor(pagePath: string) {
+    super(
+      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
+    )
+    this.name = 'PageTooLargeError'
+    this.path = pagePath
   }
 }
 
@@ -230,8 +258,8 @@ export async function pageStat(root: string, pagePath: string) {
 /** A regular file at `pagePath`, not a link; null when nothing is there. */
 async function regularFile(root: string, pagePath: string) {
   try {
-    const info = await lstat(absolutePath(root, pagePath))
-    if (!info.isFile()) throw new Error(`${pagePath} is not a regular file in the vault.`)
+    const info = await vaultFileSystem.lstat(absolutePath(root, pagePath))
+    if (!info.isFile()) throw new NotRegularFileError(pagePath)
     return info
   } catch (error) {
     if (isNotFound(error)) return null
@@ -257,11 +285,7 @@ export async function readPageFile(root: string, pagePath: string) {
 export async function readPageToRewrite(root: string, pagePath: string) {
   const info = await regularFile(root, pagePath)
   if (info === null) return null
-  if (info.size > VAULT_PAGE_MAX_BYTES) {
-    throw new Error(
-      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
-    )
-  }
+  if (info.size > VAULT_PAGE_MAX_BYTES) throw new PageTooLargeError(pagePath)
   return readPageFile(root, pagePath)
 }
 
@@ -288,11 +312,13 @@ function outside(root: string, folder: string) {
 
 /** A write into a folder that is, or lies under, a symbolic link; nothing was written. */
 export class LinkedFolderError extends Error {
+  readonly folder: string
   constructor(folder: string) {
     super(
       `${folder} is a symbolic link or lies under one, so OpenWaggle does not write there: pages written through a link read as your pages. Choose a real folder of the vault for the agent's pages in Settings > Memory.`,
     )
     this.name = 'LinkedFolderError'
+    this.folder = folder
   }
 }
 
@@ -417,6 +443,50 @@ async function pageInside(root: string, pagePath: string) {
   return path.join(real, nameOf(pagePath))
 }
 
+/**
+ * A page opened to be written in place (truncated), never through a link: `O_NOFOLLOW` fails the
+ * open when a link took the page's place since it was looked at, where the platform has the flag.
+ * Windows has none, so there only the look at the page right before (`regularFile`) keeps a link
+ * out, and one made in the moment between that look and the open is written through. Null when
+ * the page is gone; `NotRegularFileError` when a link, a folder, a pipe or anything but a regular
+ * file is there now (`O_NONBLOCK` keeps the open of a pipe from waiting for a reader).
+ */
+async function openPageToWrite(file: string, pagePath: string) {
+  const flags =
+    constants.O_WRONLY |
+    constants.O_TRUNC |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0)
+  const handle = await open(file, flags).catch((error: unknown) => {
+    if (isNotFound(error)) return null
+    // ELOOP for a link (EMLINK on FreeBSD, EFTYPE on NetBSD), EISDIR for a folder.
+    if (['ELOOP', 'EMLINK', 'EFTYPE', 'EISDIR', 'ENXIO'].includes(codeOf(error) ?? '')) {
+      throw new NotRegularFileError(pagePath)
+    }
+    throw error
+  })
+  if (handle === null) return null
+  if (!(await handle.stat()).isFile()) {
+    await handle.close()
+    throw new NotRegularFileError(pagePath)
+  }
+  return handle
+}
+
+/** Writes `data` over the page in place, as `openPageToWrite` opens it; false when it is gone. */
+async function writeInPlace(root: string, pagePath: string, data: string | Uint8Array) {
+  if ((await regularFile(root, pagePath)) === null) return false
+  const handle = await openPageToWrite(await pageInside(root, pagePath), pagePath)
+  if (handle === null) return false
+  try {
+    await handle.writeFile(data)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  return true
+}
+
 /** The page's bytes now, or null when it is gone. */
 export async function readPageBytes(root: string, pagePath: string) {
   if ((await regularFile(root, pagePath)) === null) return null
@@ -433,14 +503,11 @@ export async function rewritePageInPlace(
   content: string,
   hadByteOrderMark: boolean,
 ) {
-  if ((await regularFile(root, pagePath)) === null) return false
-  const file = await pageInside(root, pagePath)
   const text =
     hadByteOrderMark && !content.startsWith(BYTE_ORDER_MARK)
       ? `${BYTE_ORDER_MARK}${content}`
       : content
-  await writeFile(file, text, { encoding: 'utf8', flush: true })
-  return true
+  return writeInPlace(root, pagePath, text)
 }
 
 /**
@@ -448,10 +515,7 @@ export async function rewritePageInPlace(
  * false when the page is gone, and an error when a link or a folder took its place.
  */
 export async function putPageBytes(root: string, pagePath: string, bytes: Uint8Array) {
-  if ((await regularFile(root, pagePath)) === null) return false
-  const file = await pageInside(root, pagePath)
-  await writeFile(file, bytes, { flush: true })
-  return true
+  return writeInPlace(root, pagePath, bytes)
 }
 
 /** Removes a page in the vault; false when it was already gone. */

@@ -137,7 +137,11 @@ describe('pinning a page splices only its openwaggle property (decision 24)', ()
   })
 
   it.each([
-    ['only a comment', '# Written by hand\n', 'holds no properties'],
+    [
+      'only a comment',
+      '# Written by hand\n',
+      'holds no properties, only comments or an empty value. Change "openwaggle" in Obsidian instead.',
+    ],
     ['a list', '- one\n- two\n', 'is a list, not properties'],
   ])('refuses to pin a page whose header is %s, saying why', (_case, yaml, reason) => {
     expect(() => withPagePin(`---\n${yaml}---\nText.`, true)).toThrow(PagePinError)
@@ -153,7 +157,9 @@ describe('pinning a page splices only its openwaggle property (decision 24)', ()
       const page = `---\n${yaml}---\nText.`
 
       expect(() => withPagePin(page, pin)).toThrow(PagePinError)
-      expect(() => withPagePin(page, pin)).toThrow('cannot change without rewriting it')
+      expect(() => withPagePin(page, pin)).toThrow(
+        'cannot change without rewriting it, such as {…} or a list. Change "openwaggle" in Obsidian instead.',
+      )
     },
   )
 

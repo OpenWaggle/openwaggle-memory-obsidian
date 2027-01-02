@@ -111,9 +111,16 @@ function propertiesOf(note: AgentNote, environment: string | undefined) {
   return properties
 }
 
+/** `text` with each line break (`\r\n`, or a lone `\r`) as `\n`. */
+function withLineFeeds(text: string) {
+  return text.replaceAll(/\r\n?/gu, '\n')
+}
+
+/** The note's text and details as the page's body, with `\n` line breaks. */
 function bodyOf(note: AgentNote) {
-  const details = note.details?.trim() ?? ''
-  return details === '' ? `${note.text}\n` : `${note.text}\n\n${details}\n`
+  const details = withLineFeeds(note.details ?? '').trim()
+  const text = withLineFeeds(note.text)
+  return details === '' ? `${text}\n` : `${text}\n\n${details}\n`
 }
 
 /** A new page for the agent's note. */
@@ -152,18 +159,36 @@ function environmentOf(header: unknown) {
   return undefined
 }
 
+/** `text`, written with `\n`, in the line break `newline`. */
+function withLineBreak(text: string, newline: string) {
+  return newline === '\n' ? text : text.replaceAll('\n', newline)
+}
+
 /**
  * The agent's page after `note` replaced the one it held, in this layout whichever it had: the
  * earlier layout's keys go, and every key the person or Obsidian added stays as written. The
- * environment stays only for the same note, since it says where that one was saved.
+ * environment stays only for the same note, since it says where that one was saved. The page
+ * keeps its line break (its opening fence's, `\r\n` or `\n`).
+ *
+ * A `save` writes the note's text and details as the body. A `pin` (or unpin) keeps the body as
+ * the page has it, every byte, when the page is in this layout already; a page in the earlier
+ * layout, whose text is in its header, gets the body this layout needs.
  */
-export function rewriteAgentPage(content: string, note: AgentNote) {
-  const parts = splitHeader(content.replace(/\r\n/g, '\n'))
-  const parsed = parts === null ? null : frontmatterValue(parts.yaml)
+export function rewriteAgentPage(
+  content: string,
+  note: AgentNote,
+  change: 'save' | 'pin' = 'save',
+) {
+  const parts = splitHeader(content)
+  const newline = parts?.open.endsWith('\r\n') === true ? '\r\n' : '\n'
+  // One line break throughout the header, whatever mix it had: the opening fence's.
+  const yamlText = withLineFeeds(parts?.yaml ?? '')
+  const parsed = parts === null ? null : frontmatterValue(yamlText)
   if (parts === null || parsed === null || !parsed.ok) return serializeAgentPage(note)
   const holdsNote = [AGENT_PAGE_ID, EARLIER_AGENT_PAGE_ID].some(
     (key) => propertyOf(parsed.value, key) === note.id,
   )
+  const inThisLayout = propertyOf(parsed.value, AGENT_PAGE_ID) === note.id
   const environment = holdsNote ? environmentOf(parsed.value) : undefined
   const edits: FrontmatterEdit[] = [
     ...EARLIER_KEYS.map((key) => textEdit(key, undefined)),
@@ -178,8 +203,10 @@ export function rewriteAgentPage(content: string, note: AgentNote) {
     textEdit(IMPORTED_FROM, note.importedFrom),
     textEdit(ENVIRONMENT, environment),
   ]
-  const yaml = editFrontmatter(parts.yaml, edits)
-  return `${FENCE}\n${yaml}${yaml === '' || yaml.endsWith('\n') ? '' : '\n'}${FENCE}\n${bodyOf(note)}`
+  const yaml = editFrontmatter(yamlText, edits)
+  const header = `${FENCE}\n${yaml}${yaml === '' || yaml.endsWith('\n') ? '' : '\n'}${FENCE}\n`
+  if (change === 'pin' && inThisLayout) return `${withLineBreak(header, newline)}${parts.rest}`
+  return withLineBreak(`${header}${bodyOf(note)}`, newline)
 }
 
 /** What a header with the agent's ID turned out to be. */

@@ -35,7 +35,7 @@ function handle(name, db) {
       }
     },
     migrate: async (migrations) => {
-      // As OpenWaggle's Host does: by `PRAGMA user_version`.
+      // By `PRAGMA user_version`, as OpenWaggle up to beta.58 does (one process, so no gap).
       let currentVersion = Number(db.prepare('PRAGMA user_version').get().user_version)
       const appliedVersions = []
       for (const migration of migrations.toSorted((left, right) => left.version - right.version)) {

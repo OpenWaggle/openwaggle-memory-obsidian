@@ -22,6 +22,10 @@
   },
   "overrides": [
     {
+      "files": ["main/activate.ts"],
+      "rules": { "no-console": ["error", { "allow": ["debug", "warn", "error"] }] }
+    },
+    {
       "files": ["scripts/**", "tests/**"],
       "rules": { "no-console": "off" }
     }

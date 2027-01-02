@@ -17,6 +17,7 @@ import { type AgentNote, rewriteAgentPage, serializeAgentPage } from '../shared/
 import { foldPath } from '../shared/layout.ts'
 import { isNeverPage, PagePinError, readVaultPage, withPagePin } from '../shared/page-file.ts'
 import { pageFileStem, pageTitle, uniquePageFileName } from '../shared/page-names.ts'
+import { LOAD_PROPERTY, NEVER } from '../shared/page-pin.ts'
 import { rewriteUserPage } from './page-backup.ts'
 import {
   folderFileNames,
@@ -30,6 +31,7 @@ import {
   writePageFile,
 } from './vault-files.ts'
 import type { VaultNote } from './vault-notes.ts'
+import type { VaultLogger } from './vault-refresh.ts'
 
 /** How often a new page's name is chosen again when another write took it first. */
 const NAME_ATTEMPTS = 5
@@ -38,6 +40,7 @@ const DELETING = 'removing a note'
 
 /** A save or removal that names a page the user wrote; nothing was written. */
 export class ReadOnlyPageError extends Error {
+  readonly paths: readonly string[]
   constructor(notes: readonly VaultNote[]) {
     const named = notes
       .map((held) => `${held.note.id} (${JSON.stringify(held.note.text)})`)
@@ -46,24 +49,69 @@ export class ReadOnlyPageError extends Error {
       `${named} ${notes.length === 1 ? 'is a page' : 'are pages'} the user wrote in their vault; OpenWaggle never changes or removes them. Save a note of your own instead.`,
     )
     this.name = 'ReadOnlyPageError'
+    this.paths = notes.map((held) => held.page.path)
   }
 }
 
 /** A page changed since the vault was walked, so the write left it as it is. */
 export class PageChangedError extends Error {
+  readonly path: string
+  readonly doing: string
   constructor(pagePath: string, doing: string) {
     super(`${pagePath} changed while OpenWaggle was ${doing}, so it was left as it is; try again.`)
     this.name = 'PageChangedError'
+    this.path = pagePath
+    this.doing = doing
+  }
+}
+
+/**
+ * A save that wrote the note's page but could not remove its old page: the person changed it
+ * meanwhile (`changed`), or removing it failed another way. The note is saved either way, and
+ * both pages may carry its ID; the cause says why the old one stayed.
+ */
+export class OldPageKeptError extends Error {
+  readonly written: string
+  readonly kept: string
+  readonly changed: boolean
+  constructor(written: string, kept: string, options: ErrorOptions & { readonly cause: unknown }) {
+    const changed = options.cause instanceof PageChangedError
+    super(
+      `The note was saved as ${written}, but ${kept} ${changed ? 'changed meanwhile' : 'could not be removed'} and was kept.`,
+      options,
+    )
+    this.name = 'OldPageKeptError'
+    this.written = written
+    this.kept = kept
+    this.changed = changed
   }
 }
 
 /** A write naming a note ID that more than one page carries; nothing was written. */
 export class SharedIdError extends Error {
+  readonly paths: readonly string[]
   constructor(id: string, paths: readonly string[]) {
     super(
       `${paths.join(', ')} all carry the note ID ${id}, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it, then try again.`,
     )
     this.name = 'SharedIdError'
+    this.paths = paths
+  }
+}
+
+/** A page that cannot be pinned or unpinned, and why (`PagePinError`, the cause). */
+export class PageNotPinnedError extends Error {
+  readonly path: string
+  readonly pinned: boolean
+  readonly why: string
+  constructor(pagePath: string, pinned: boolean, error: PagePinError) {
+    super(`${pagePath} cannot be ${pinned ? 'pinned' : 'unpinned'}. ${error.message}`, {
+      cause: error,
+    })
+    this.name = 'PageNotPinnedError'
+    this.path = pagePath
+    this.pinned = pinned
+    this.why = error.message
   }
 }
 
@@ -88,6 +136,8 @@ export interface StoreContext {
   /** The note IDs more than one agent page of the set carries, with those pages. */
   readonly shared: ReadonlyMap<string, readonly string[]>
   readonly now: number
+  /** Where a write reports a page it left after changing others; silent when not given. */
+  readonly logger?: VaultLogger
 }
 
 function join(folder: string, name: string) {
@@ -221,7 +271,7 @@ async function writeAgentPage(
  * Removes the note's old page `old` once its new page `written` is in place. When the person changed
  * the old page meanwhile, the save fails with that page kept, and `written` is removed again so the
  * two never share the note's ID, unless it took the page of a note in `replaced`, or was there
- * before (`content` is null).
+ * before (`content` is null). Then the save did change the vault: `OldPageKeptError` says so.
  */
 async function removeOldPage(
   root: string,
@@ -236,8 +286,11 @@ async function removeOldPage(
     const overReplaced = replaced.some((held) => foldPath(held.page.path) === foldPath(written))
     const mayUndo = content !== null && !overReplaced
     const undo = mayUndo && (await readPageFile(root, written).catch(() => null)) === content
-    if (undo) await removePageFile(root, written).catch(() => false)
-    throw error
+    const undone = undo && (await removePageFile(root, written).catch(() => false))
+    // Undone, nothing changed, and the error says why; otherwise the note is saved, whatever kept
+    // the old page, so it must not read as a write that changed nothing.
+    if (undone) throw error
+    throw new OldPageKeptError(written, old.page.path, { cause: error })
   }
 }
 
@@ -248,8 +301,17 @@ export interface SaveOutcome {
   readonly touched: readonly string[]
 }
 
-/** Removes the replaced pages still unchanged; a page the person changed meanwhile stays. */
-async function removeReplaced(root: string, replaced: readonly VaultNote[], written: string) {
+/**
+ * Removes the replaced pages still unchanged. The note is written by then, so a page that changed
+ * meanwhile, or that could not be removed, stays and is left out of the replaced notes (logged
+ * unless it changed), rather than failing a save that happened.
+ */
+async function removeReplaced(
+  root: string,
+  replaced: readonly VaultNote[],
+  written: string,
+  logger: VaultLogger | undefined,
+) {
   const removed: VaultNote[] = []
   for (const old of replaced) {
     // The written page may carry a replaced note's path; that note was replaced by the write.
@@ -261,7 +323,12 @@ async function removeReplaced(root: string, replaced: readonly VaultNote[], writ
       await removeAgentPage(root, old, SAVING)
       removed.push(old)
     } catch (error) {
-      if (!(error instanceof PageChangedError)) throw error
+      if (!(error instanceof PageChangedError)) {
+        logger?.warn("A replaced note's page could not be removed after the save; it stays", {
+          path: old.page.path,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
   }
   return removed
@@ -306,7 +373,7 @@ export async function saveAgentNote(
     const content = existing === undefined ? serializeAgentPage(note) : null
     await removeOldPage(context.root, old, written, content, replaced)
   }
-  const removed = await removeReplaced(context.root, replaced, written)
+  const removed = await removeReplaced(context.root, replaced, written, context.logger)
   const outcome: SaveOutcome = {
     path: written,
     replaced: removed.map((held) => held.note.id),
@@ -319,7 +386,10 @@ export async function saveAgentNote(
   return outcome
 }
 
-/** Removes the agent pages `ids` names; returns the IDs the set held and the pages removed. */
+/**
+ * Removes the agent pages `ids` names; returns the IDs removed (those the set held, less any page
+ * changed meanwhile) and the pages touched.
+ */
 export async function deleteAgentNotes(context: StoreContext, ids: readonly string[]) {
   refuseShared(context.shared, ids)
   const wanted = new Set(ids)
@@ -327,10 +397,28 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
   const readOnly = named.filter((held) => held.owner === 'user')
   if (readOnly.length > 0) throw new ReadOnlyPageError(readOnly)
   for (const held of named) await agentPageNow(context.root, held, DELETING)
+  // A page that changed after that check, became a link, grew or could not be removed stays, and
+  // the removal goes on to the others. Once one page went, the delete answers with the IDs it
+  // removed, as the SDK's delete contract lets it, and OpenWaggle reports only those as removed;
+  // the pages left are logged. Only when none went does the first error escape, a refusal or a
+  // failure, since nothing changed then.
   const deleted: string[] = []
+  const left: { readonly path: string; readonly error: unknown }[] = []
   for (const held of named) {
-    await removeAgentPage(context.root, held, DELETING)
-    deleted.push(held.note.id)
+    try {
+      await removeAgentPage(context.root, held, DELETING)
+      deleted.push(held.note.id)
+    } catch (error) {
+      left.push({ path: held.page.path, error })
+    }
+  }
+  const [first] = left
+  if (first !== undefined && deleted.length === 0) throw first.error
+  for (const { path, error } of left) {
+    context.logger?.warn("A note's page was left after others of the removal went", {
+      path,
+      error: error instanceof Error ? error.message : String(error),
+    })
   }
   return { deleted, touched: named.map((held) => held.page.path) }
 }
@@ -339,16 +427,19 @@ export async function deleteAgentNotes(context: StoreContext, ids: readonly stri
 function userPagePin(pinned: boolean) {
   return (content: string) => {
     if (isNeverPage(content)) {
-      throw new PagePinError('It is now marked openwaggle: never, so Memory leaves it out.')
+      throw new PagePinError(
+        `It is now marked "${LOAD_PROPERTY}: ${NEVER}", so Memory leaves it out.`,
+      )
     }
     return withPagePin(content, pinned)
   }
 }
 
 /**
- * Pins or unpins a note: the agent's page rewritten in the current layout from its text read now
- * (a page in the earlier layout moves to it, keeping the keys the person added), a user's page in
- * place with only its `openwaggle` property changed. Returns the page touched; null when the set
+ * Pins or unpins a note: the agent's page with its header written in the current layout from the
+ * page read now and its body and line breaks kept (a page in the earlier layout moves to it,
+ * keeping the keys the person added), a user's page in place with only its `openwaggle` property
+ * changed. Returns the page touched; null when the set
  * has no such note.
  */
 export async function setNoteLoad(context: StoreContext, id: string, load: MemoryNoteLoadKind) {
@@ -370,13 +461,11 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
       return written ? path : null
     }
     const current = await agentPageNow(context.root, held, pinned ? 'pinning it' : 'unpinning it')
-    const edited = rewriteAgentPage(current.content, { ...current.note, load })
+    const edited = rewriteAgentPage(current.content, { ...current.note, load }, 'pin')
     if (edited !== current.content) await writePageFile(context.root, path, edited, 'replace')
     return path
   } catch (error) {
     if (!(error instanceof PagePinError)) throw error
-    throw new Error(`${path} cannot be ${pinned ? 'pinned' : 'unpinned'}. ${error.message}`, {
-      cause: error,
-    })
+    throw new PageNotPinnedError(path, pinned, error)
   }
 }

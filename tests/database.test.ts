@@ -7,7 +7,8 @@ import type {
 } from '@openwaggle/extension-sdk'
 import { createHash } from 'node:crypto'
 import { activate } from '../main/activate.ts'
-import { VaultIndex } from '../main/vault-index.ts'
+import { INDEX_VERSION, NewerIndexError, VaultIndex } from '../main/vault-index.ts'
+import { Database } from 'bun:sqlite'
 import { ensureProjectFolder, projectFolders } from '../main/projects.ts'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,8 @@ import {
   VAULT_APPLICATION_ID,
   VAULT_DATABASE,
   VAULT_MIGRATIONS,
+  isVersionGuardFailure,
+  versionGuard,
 } from '../shared/database.ts'
 import { createTestSqlite } from './support/test-sqlite.ts'
 
@@ -111,11 +114,17 @@ describe('a new database', () => {
 })
 
 describe('a new file two processes open at once', () => {
-  it("opens in both: the second's version 1 fails its guard, and its retry opens", async () => {
+  it.each([
+    // The second process applies version 1 after the first did; the guard fails it, and the
+    // retry reads the file as set up.
+    ['reads-before-lock', ['CHECK constraint failed: another_process_set_up_this_database_first']],
+    // The Host reads the version again under the lock and skips version 1.
+    ['reads-in-lock', []],
+  ] as const)('opens in both on a Host that %s', async (host, expectedRetries) => {
     const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
     folders.push(folder)
-    const first = createTestSqlite({ folder })
-    const second = createTestSqlite({ folder })
+    const first = createTestSqlite({ folder, host })
+    const second = createTestSqlite({ folder, host })
     sqlites.push(first, second)
     const retried: string[] = []
     const heard = (error: unknown) => retried.push((error as Error).message)
@@ -127,8 +136,36 @@ describe('a new file two processes open at once', () => {
 
     expect(await userVersion(a)).toBe(1)
     expect(await schemaOf(b)).toEqual(await freshSchema())
-    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
+    expect(retried).toEqual([...expectedRetries])
   })
+
+  it.each(['reads-before-lock', 'reads-in-lock'] as const)(
+    'opens in both when they apply a later migration at once, on a Host that %s',
+    async (host) => {
+      const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+      folders.push(folder)
+      const setUp = createTestSqlite({ folder, host })
+      const first = createTestSqlite({ folder, host })
+      const second = createTestSqlite({ folder, host })
+      sqlites.push(setUp, first, second)
+      await openVaultDatabase(setUp)
+      const retried: string[] = []
+      const heard = (error: unknown) => retried.push((error as Error).message)
+
+      const [a, b] = await Promise.all([
+        openVaultDatabase(first, NEXT_MIGRATIONS, heard),
+        openVaultDatabase(second, NEXT_MIGRATIONS, heard),
+      ])
+
+      expect(await userVersion(a)).toBe(2)
+      expect(await b.query('SELECT id FROM notes_pinned')).toEqual([])
+      expect(retried).toEqual(
+        host === 'reads-before-lock'
+          ? ['CHECK constraint failed: another_process_migrated_this_database_to_2_first']
+          : [],
+      )
+    },
+  )
 
   it('refuses version 1 over a file that has a version, leaving it as it was', async () => {
     const db = await openVaultDatabase(sqlite())
@@ -229,6 +266,7 @@ const NEXT_MIGRATIONS = [
     version: 2,
     name: 'a later release',
     sql: [
+      ...versionGuard(1),
       'CREATE TABLE notes_pinned (id TEXT PRIMARY KEY)',
       'ALTER TABLE pages ADD COLUMN extra TEXT',
     ],
@@ -249,6 +287,25 @@ async function dumpOf(db: ExtensionSqliteDatabase) {
 }
 
 describe('a database a later release migrated', () => {
+  it('stays usable by the release before it, which opened it first and is still running', async () => {
+    // Every Host skips a version it reads as reached without the write lock, so a running older
+    // release keeps the file a newer one migrated; a later migration is additive for that reason.
+    const created = sqlite()
+    const older = await openVaultDatabase(created)
+    await openVaultDatabase(created, NEXT_MIGRATIONS)
+
+    await older.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    await older.run(
+      `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+        VALUES ('Plan.md', 'plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+    )
+
+    expect(await userVersion(older)).toBe(2)
+    expect(await older.query('SELECT path, extra FROM pages')).toEqual([
+      { path: 'Plan.md', extra: null },
+    ])
+  })
+
   it('takes its migrations the usual way, dropping nothing when opened again', async () => {
     const created = sqlite()
     const db = await openVaultDatabase(created, NEXT_MIGRATIONS)
@@ -517,9 +574,10 @@ describe('a development database another process builds again while this one rea
 })
 
 describe("0.1.0's version 1", () => {
-  it('never changes, since installed databases already have it', () => {
-    // Changing version 1 breaks every database 0.1.0 made: append a migration instead
-    // (docs/releasing.md). This hash changes only when version 1 does.
+  it('is frozen from the v0.1.0 tag on, since installed databases then have it', () => {
+    // From the v0.1.0 tag on, changing version 1 breaks every database 0.1.0 made: append a
+    // migration instead (docs/releasing.md). Before the tag, version 1 may still change, and this
+    // hash is updated on purpose with it.
     const hash = createHash('sha256').update(JSON.stringify(VAULT_MIGRATIONS[0])).digest('hex')
 
     expect(VAULT_MIGRATIONS[0]?.version).toBe(1)
@@ -694,37 +752,191 @@ describe('the provider whose database open fails once', () => {
   })
 })
 
-describe("a newer release that commits in the Host's gap before version 1 is written", () => {
-  it('is refused, and the file stays at its version with its tables', async () => {
+describe('the provider whose database another process set up first', () => {
+  it('logs the guard failure at debug, not warn, and opens', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
     folders.push(folder)
-    const newer = createTestSqlite({ folder })
+    const app = createTestSqlite({ folder, host: 'reads-before-lock' })
     let raced = false
-    // An older Host: this build reads version 0, then the newer release migrates the file to 2
-    // before this build's version 1 takes the write lock.
-    const older = createTestSqlite({
+    // The Session Host's open reads version 0; the app sets the file up before it writes.
+    const sessionHost = createTestSqlite({
       folder,
+      host: 'reads-before-lock',
       beforeMigrationWrite: async () => {
         if (raced) return
         raced = true
-        const db = await openVaultDatabase(newer, NEXT_MIGRATIONS)
-        await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
+        await openVaultDatabase(app)
       },
     })
-    sqlites.push(newer, older)
-    const retried: string[] = []
+    sqlites.push(app, sessionHost)
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined)
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined)
+    const memory = { registerProvider: () => () => undefined, notifyChanged: () => undefined }
+    try {
+      const stop = await activate({ sdk: { memory, sqlite: sessionHost } } as never)
 
-    const opening = openVaultDatabase(older, undefined, (error) =>
-      retried.push((error as Error).message),
+      expect(raced).toBe(true)
+      expect(debug).toHaveBeenCalledWith(
+        '[memory-obsidian] Another process set up or migrated the vault index first; opening it again',
+        { error: 'CHECK constraint failed: another_process_set_up_this_database_first' },
+      )
+      expect(warn).not.toHaveBeenCalled()
+      if (typeof stop === 'function') await stop()
+    } finally {
+      warn.mockRestore()
+      debug.mockRestore()
+    }
+  })
+})
+
+describe("a newer release that commits in the Host's gap before version 1 is written", () => {
+  it.each([
+    // This Host applies version 1 anyway: its guard fails it, and the retry reads the file as newer.
+    ['reads-before-lock', ['CHECK constraint failed: another_process_set_up_this_database_first']],
+    // This Host reads version 2 under the lock and applies nothing; the version it reports is newer.
+    ['reads-in-lock', []],
+  ] as const)(
+    'is refused on a Host that %s, and the file stays at its version with its tables',
+    async (host, expectedRetries) => {
+      const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+      folders.push(folder)
+      const newer = createTestSqlite({ folder, host })
+      let raced = false
+      // This build reads version 0, then the newer release migrates the file to 2 before this
+      // build's migration takes the write lock.
+      const older = createTestSqlite({
+        folder,
+        host,
+        beforeMigrationWrite: async () => {
+          if (raced) return
+          raced = true
+          const db = await openVaultDatabase(newer, NEXT_MIGRATIONS)
+          await db.run("INSERT INTO notes_pinned (id) VALUES ('n_1')")
+        },
+      })
+      sqlites.push(newer, older)
+      const retried: string[] = []
+
+      const opening = openVaultDatabase(older, undefined, (error) =>
+        retried.push((error as Error).message),
+      )
+
+      await expect(opening).rejects.toBeInstanceOf(NewerVaultDatabaseError)
+      expect(raced).toBe(true)
+      expect(retried).toEqual([...expectedRetries])
+      const db = await newer.open(VAULT_DATABASE)
+      expect(await userVersion(db)).toBe(2)
+      expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
+      // The newer release opens it again as its own.
+      expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
+    },
+  )
+})
+
+/** Runs the guard of the migration after `previous` on its own. */
+async function guarded(db: ExtensionSqliteDatabase, previous: number) {
+  return db.transaction(versionGuard(previous).map((sql) => ({ sql })))
+}
+
+describe('the guard a migration begins with', () => {
+  it("for version 1 is the guard slice version 1's migration begins with", () => {
+    // This compares versionGuard(0) with the first three statements of version 1; the sha256 pin
+    // of version 1 ("0.1.0's version 1") is what freezes their text.
+    const [createTable, insert, drop] = versionGuard(0)
+
+    expect(createTable).toContain(
+      'CONSTRAINT another_process_set_up_this_database_first CHECK (version = 0)',
+    )
+    expect([insert, drop]).toEqual([
+      'INSERT INTO temp.version_1_guard SELECT user_version FROM pragma_user_version',
+      'DROP TABLE temp.version_1_guard',
+    ])
+    expect([VAULT_MIGRATIONS[0]?.sql].flat().slice(0, 3)).toEqual([...versionGuard(0)])
+  })
+
+  it('lets a later migration run only on the version before it, under its own name', async () => {
+    const created = sqlite()
+    const db = await openVaultDatabase(created)
+
+    // At version 1, version 2's guard passes, and version 1's (copied by mistake) would not.
+    await guarded(db, 1)
+    await expect(guarded(db, 0)).rejects.toThrow('another_process_set_up_this_database_first')
+
+    await openVaultDatabase(created, NEXT_MIGRATIONS)
+    const failure = await guarded(db, 1).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe(
+      'CHECK constraint failed: another_process_migrated_this_database_to_2_first',
+    )
+    expect(isVersionGuardFailure(failure)).toBe(true)
+    expect(isVersionGuardFailure(new Error('CHECK constraint failed: something_else'))).toBe(false)
+    expect(await userVersion(db)).toBe(2)
+  })
+})
+
+describe('an index a newer build stamps while this build empties it', () => {
+  it('is left as the newer build made it, with its stamp', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const created = createTestSqlite({ folder })
+    sqlites.push(created)
+    const db = await openVaultDatabase(created)
+    const newer = await openVaultDatabase(created)
+    const newerVersion = String(INDEX_VERSION + 1)
+    let stamped = false
+    // Between useRoot's first look at meta and its transaction, the newer build, in the other
+    // process, builds the index for the vault and stamps its INDEX_VERSION.
+    const racing: ExtensionSqliteDatabase = {
+      ...db,
+      query: async <Row>(sql: string, params?: ExtensionSqliteParams) => {
+        const rows = await db.query<Row>(sql, params)
+        if (!stamped && sql.includes('FROM meta')) {
+          stamped = true
+          await newer.transaction([
+            {
+              sql: `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+                VALUES ('Plan.md', 'plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+            },
+            { sql: "INSERT INTO meta (key, value) VALUES ('root', '/Users/me/Vault')" },
+            {
+              sql: "INSERT INTO meta (key, value) VALUES ('index_version', ?)",
+              params: [newerVersion],
+            },
+          ])
+        }
+        return rows
+      },
+    }
+
+    await expect(new VaultIndex(racing).useRoot('/Users/me/Vault')).rejects.toThrow(
+      new NewerIndexError(INDEX_VERSION + 1),
     )
 
-    await expect(opening).rejects.toBeInstanceOf(NewerVaultDatabaseError)
-    expect(raced).toBe(true)
-    expect(retried).toEqual(['CHECK constraint failed: another_process_set_up_this_database_first'])
-    const db = await newer.open(VAULT_DATABASE)
-    expect(await userVersion(db)).toBe(2)
-    expect(await db.query('SELECT id FROM notes_pinned')).toEqual([{ id: 'n_1' }])
-    // The newer release opens it again as its own.
-    expect(await userVersion(await openVaultDatabase(newer, NEXT_MIGRATIONS))).toBe(2)
+    expect(stamped).toBe(true)
+    expect(await db.query('SELECT path FROM pages')).toEqual([{ path: 'Plan.md' }])
+    expect(await db.query('SELECT key, value FROM meta ORDER BY key')).toEqual([
+      { key: 'index_version', value: newerVersion },
+      { key: 'root', value: '/Users/me/Vault' },
+    ])
+  })
+})
+
+describe("the test SQLite's transaction", () => {
+  it("takes the write lock before its first statement, as the Host's IMMEDIATE one does", async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vault-db-'))
+    folders.push(folder)
+    const created = createTestSqlite({ folder })
+    sqlites.push(created)
+    const db = await openVaultDatabase(created)
+    // Another process holds the write lock.
+    const other = new Database(created.fileOf(VAULT_DATABASE))
+    other.run('BEGIN IMMEDIATE')
+    try {
+      // A deferred transaction of reads alone would run; an IMMEDIATE one cannot start.
+      await expect(db.transaction([{ sql: 'SELECT 1' }])).rejects.toThrow(/locked|busy/i)
+    } finally {
+      other.run('ROLLBACK')
+      other.close()
+    }
   })
 })

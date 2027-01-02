@@ -3,8 +3,14 @@
  */
 import { parseDocument } from 'yaml'
 
-/** Fences may end in spaces or tabs, as an editor can leave them. */
-const HEADER_PATTERN = /^(?<open>---[ \t]*\r?\n)(?<yaml>[\s\S]*?)^(?<close>---[ \t]*(?:\r?\n|$))/m
+/**
+ * Fences may end in spaces or tabs, as an editor can leave them. The closing fence starts a line
+ * only after `\n` (so after `\r\n` too): not after a lone `\r` or U+2028/U+2029, which the `m`
+ * flag would count as line starts, closing the header inside a line. Without `m`, `$` is the end
+ * of the page.
+ */
+const HEADER_PATTERN =
+  /^(?<open>---[ \t]*\r?\n)(?<yaml>[\s\S]*?)(?<=\n)(?<close>---[ \t]*(?:\r?\n|$))/
 
 /** The header's opening line, YAML, closing line and everything after it, as written. */
 export function splitHeader(content: string) {

@@ -173,15 +173,19 @@ describe("the user's pages are read-only to the agent (decision 24)", () => {
     const vault = await vaultWith()
     await vault.write('Travel.md', 'Window seat.')
 
+    const saving =
+      'Travel.md is a page written in Obsidian, and OpenWaggle never changes or removes such pages. Save a separate note instead.'
     await expect(vault.save(writeNote({ id: 'Travel.md', text: 'Aisle seat' }))).rejects.toThrow(
-      'is a page the user wrote',
+      saving,
     )
     await expect(
       vault.save(writeNote({ id: 'n_1', text: 'Aisle seat' }), { replaces: ['Travel.md'] }),
-    ).rejects.toThrow('is a page the user wrote')
+    ).rejects.toThrow(saving)
     await expect(
       vault.provider.delete({ scope: PERSONAL, ids: ['Travel.md'], signal: SIGNAL }),
-    ).rejects.toThrow('is a page the user wrote')
+    ).rejects.toThrow(
+      'Travel.md is a page written in Obsidian, and OpenWaggle never changes or removes such pages. Delete it in Obsidian if it is no longer needed.',
+    )
 
     expect(await vault.read('Travel.md')).toBe('Window seat.')
     expect(await vault.pages()).toEqual(['Travel.md'])
@@ -265,7 +269,9 @@ describe("pinning the user's page (decision 24)", () => {
 
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('Travel.md cannot be pinned. Its header is a list, not properties.')
+    ).rejects.toThrow(
+      'Travel.md cannot be pinned. Its front matter is a list, not properties. Fix it in Obsidian, then try again.',
+    )
     expect(await vault.read('Travel.md')).toBe(original)
   })
 
@@ -278,7 +284,9 @@ describe("pinning the user's page (decision 24)", () => {
 
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'Café.md', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('Café.md cannot be pinned. Its text is not UTF-8')
+    ).rejects.toThrow(
+      'Café.md cannot be pinned. Its text is not UTF-8, and writing the pin would change its other characters. Change "openwaggle" in Obsidian instead.',
+    )
     expect(new Uint8Array(await readFile(vault.file('Café.md')))).toEqual(bytes)
   })
 })
@@ -303,8 +311,9 @@ describe('an unavailable vault', () => {
       state: 'unavailable',
       message: `The vault folder ${missing} does not exist.`,
     })
+    // A write is refused with fixed text; the path stays in the error's cause.
     await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
-      'does not exist',
+      'The vault folder is missing, not readable or not an Obsidian vault',
     )
     expect(await stat(missing).catch(() => null)).toBeNull()
   })
@@ -319,7 +328,9 @@ describe('an unavailable vault', () => {
     const message = `${plain} is not an Obsidian vault: it has no .obsidian folder. Choose the vault's top folder, or open this folder as a vault in Obsidian first.`
     expect(await vault.provider.getStatus?.()).toEqual({ state: 'unavailable', message })
     await expect(vault.list()).rejects.toThrow(message)
-    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(message)
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(
+      'not an Obsidian vault (no .obsidian folder)',
+    )
     expect(await readdir(plain)).toEqual(['Travel.md'])
 
     await mkdir(path.join(plain, '.obsidian'))

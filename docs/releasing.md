@@ -183,17 +183,31 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
    them in plain words.
 
    A schema change after 0.1.0 is a new migration appended to `VAULT_MIGRATIONS` in
-   `shared/database.ts`, with the next version number. Never edit version 1, which installed
-   databases already have, and never change the database's `application_id`
-   (`VAULT_APPLICATION_ID`, which version 1 sets): a database with a version but without it is
-   taken for a development build's and built again. Begin each new migration with a guard like
-   version 1's (`VERSION_1_GUARD`) that fails it unless the file is at the version before it: a
-   Host that reads `user_version` before taking its write lock could otherwise apply it over a
-   file another process has migrated meanwhile. An older release refuses a database whose version
-   is above its newest migration, says the extension needs an update, and changes nothing in it.
+   `shared/database.ts`, with the next version number. Version 1 and its sha256 pin in
+   `tests/database.test.ts` are frozen from the `v0.1.0` tag on, since installed databases then have
+   it; until that tag they may still change, with the pin updated on purpose. Never change the
+   database's `application_id` (`VAULT_APPLICATION_ID`, which version 1 sets): a database with a
+   version but without it is taken for a development build's and built again. Begin each new
+   migration with `...versionGuard(<previous version>)`, which fails it unless the file is at the
+   version before it (`CHECK (version = <previous version>)`, under a constraint named for the new
+   version, `versionGuardName`): a Host that reads `user_version` before taking its write lock could
+   otherwise apply it over a file another process has migrated meanwhile. Never copy version 1's
+   guard, which checks for version 0. An older release refuses a database whose version is above its
+   newest migration, says the extension needs an update, and changes nothing in it.
+
+   A new migration must leave the file usable by the release before it, which may still be
+   running: the app and its Session Host each run the extension, and a running release that
+   opened the file before the migration keeps working on it until it restarts. So a migration is
+   additive: it adds tables, nullable columns or indexes, and never drops, renames or retypes
+   what the release before it reads or writes.
 
    A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
    `main/vault-index.ts` instead, which empties the index so it is built again from the vault.
+   The same rule holds for it: the release before it may still be running. That release finds
+   the higher `INDEX_VERSION`, leaves the index as it is and reports the provider unavailable
+   ("built by a newer version … update the extension") until it restarts, rather than emptying
+   it, which would have the two builds empty and rebuild it in turn at every operation. So never
+   lower `INDEX_VERSION`, and raise it only in a release.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.
 3. Tag the merged commit and push the tag (an admin, per step 6):
 

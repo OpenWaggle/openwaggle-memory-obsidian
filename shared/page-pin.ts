@@ -8,6 +8,8 @@ import type { FrontmatterEdit } from './frontmatter-edit.ts'
 export const LOAD_PROPERTY = 'openwaggle'
 export const ALWAYS = 'always'
 export const NEVER = 'never'
+/** The property as a reason names it: quoted, so "change openwaggle" never reads as the app's name. */
+export const LOAD_PROPERTY_NAMED = `"${LOAD_PROPERTY}"`
 
 /** The edit that pins a page, or unpins it by removing the property. */
 export function pinEdit(pinned: boolean) {

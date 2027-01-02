@@ -16,6 +16,7 @@
 import type { ExtensionSqliteDatabase } from '@openwaggle/extension-sdk'
 import { lstat } from 'node:fs/promises'
 import { PagePinError } from '../shared/page-file.ts'
+import { LOAD_PROPERTY_NAMED } from '../shared/page-pin.ts'
 import {
   absolutePath,
   BYTE_ORDER_MARK,
@@ -174,7 +175,7 @@ function utf8Text(bytes: Uint8Array) {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch (error) {
     throw new PagePinError(
-      'Its text is not UTF-8, and writing the pin would change its other characters.',
+      `Its text is not UTF-8, and writing the pin would change its other characters. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
       { cause: error },
     )
   }
@@ -192,7 +193,8 @@ function sameStamp(left: VaultFileStat | null, right: VaultFileStat | null) {
 /**
  * Rewrites a page the user wrote in place with `edit` applied to its text (without a leading byte
  * order mark, which is kept). The page's bytes are backed up first and put back when the write
- * fails. False when the page is gone; unchanged when `edit` returns the same text.
+ * fails. False when the page is gone, before or during the write (no backup stays then);
+ * unchanged when `edit` returns the same text.
  *
  * `PagePinError` when another write to the page has an unsettled backup (it may still be running,
  * in this process or another), or when the page changed while the pin was prepared, such as an
@@ -207,7 +209,9 @@ export async function rewriteUserPage(input: {
 }) {
   const before = await pageStat(input.root, input.path)
   if (before !== null && before.size > VAULT_PAGE_MAX_BYTES) {
-    throw new PagePinError('It is larger than 2 MB, so OpenWaggle does not change it.')
+    throw new PagePinError(
+      `It is larger than 2 MB, so OpenWaggle does not change it. Change ${LOAD_PROPERTY_NAMED} in Obsidian instead.`,
+    )
   }
   const original = await readPageBytes(input.root, input.path)
   if (original === null || before === null) return false
@@ -235,10 +239,11 @@ export async function rewriteUserPage(input: {
   }
   if (!sameStamp(before, await pageStat(input.root, input.path).catch(() => null))) {
     await forget(input)
-    throw new PagePinError('It changed while the pin was being written. Pin it again.')
+    throw new PagePinError('It changed while OpenWaggle was writing the pin. Try again.')
   }
+  let written: boolean
   try {
-    await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
+    written = await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
   } catch (error) {
     // A write that failed before touching the page (a read-only page) left it as it was.
     const intact =
@@ -257,5 +262,6 @@ export async function rewriteUserPage(input: {
     throw error
   }
   await forget(input)
-  return true
+  // The page went between the look and the write: nothing was written, and no backup stays.
+  return written
 }

@@ -12,7 +12,7 @@ import {
 import path from 'node:path'
 import type { MemoryProviderScope } from '@openwaggle/extension-sdk'
 import { putPageBytes } from '../main/vault-files.ts'
-import { INDEX_VERSION } from '../main/vault-index.ts'
+import { INDEX_VERSION, NewerIndexError } from '../main/vault-index.ts'
 import type { WatchVault } from '../main/vault-watch.ts'
 import {
   NOW,
@@ -360,9 +360,35 @@ describe('an agent page that grew past 2 MB since the vault was read', () => {
     // The walk before each write finds the page too large to read, so it holds no note now.
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('The vault holds no note "n_1"')
+    ).rejects.toThrow(
+      'That note is no longer in the vault: its page was removed, renamed or left out since it was read.',
+    )
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
     expect(await vault.read(file)).toBe(grown)
+  })
+})
+
+describe('pinning an agent page with CRLF line breaks', () => {
+  it('adds only the openwaggle line in CRLF, and unpinning takes it out again', async () => {
+    const vault = await testVault()
+    vaults.push(vault)
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Green.' }))
+    const page = 'OpenWaggle/Prefers tea.md'
+    // As a Windows editor saves it, with the spaces and blank lines the person left.
+    const written = (await vault.read(page))
+      .replace('Green.\n', 'Green.  \n\nSecond paragraph.\n\n\n')
+      .replaceAll('\n', '\r\n')
+    await vault.write(page, written)
+
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL })
+
+    const lines = written.split('\r\n')
+    const closing = lines.indexOf('---', 1)
+    expect(await vault.read(page)).toBe(
+      [...lines.slice(0, closing), 'openwaggle: always', ...lines.slice(closing)].join('\r\n'),
+    )
+    await vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'on-demand', signal: SIGNAL })
+    expect(await vault.read(page)).toBe(written)
   })
 })
 
@@ -376,7 +402,9 @@ describe('pinning a page removed since the vault was read', () => {
 
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('The vault holds no note "Travel.md"')
+    ).rejects.toThrow(
+      'That note is no longer in the vault: its page was removed, renamed or left out since it was read.',
+    )
     expect(await vault.exists('Travel.md')).toBe(false)
   })
 })
@@ -397,6 +425,28 @@ describe('an index another release built', () => {
     expect(await vault.db.query("SELECT value FROM meta WHERE key = 'index_version'")).toEqual([
       { value: String(INDEX_VERSION) },
     ])
+  })
+
+  it('is left as it is when a newer build built it, and the provider says to update', async () => {
+    const vault = await testVault({ watch: QUIET_WATCH })
+    vaults.push(vault)
+    await vault.write('Travel.md', 'Window seat.')
+    await vault.list()
+    // What a newer build, still running in the app or the Session Host, left.
+    const newer = String(INDEX_VERSION + 1)
+    await vault.db.run("UPDATE meta SET value = ? WHERE key = 'index_version'", [newer])
+    const message =
+      'This vault index was built by a newer version of Obsidian Vault Memory; update the extension.'
+
+    await expect(vault.list()).rejects.toThrow(new NewerIndexError(INDEX_VERSION + 1))
+    await expect(vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))).rejects.toThrow(message)
+    expect(await vault.provider.getStatus?.()).toEqual({ state: 'unavailable', message })
+    // Not emptied, so the newer build does not build it again at its next operation.
+    expect(await vault.db.query('SELECT path FROM pages')).toEqual([{ path: 'Travel.md' }])
+    expect(await vault.db.query("SELECT value FROM meta WHERE key = 'index_version'")).toEqual([
+      { value: newer },
+    ])
+    expect(await vault.pages()).toEqual(['Travel.md'])
   })
 })
 
