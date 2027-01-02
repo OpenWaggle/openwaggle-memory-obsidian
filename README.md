@@ -239,12 +239,13 @@ asks you before the agent saves a note.
   SQLite database in OpenWaggle's data folder, never in the vault. A newer version of the extension
   may update it; an older one then leaves it as it is and reports "This vault index was made by a
   newer version of Obsidian Vault Memory; update the extension." An index a newer version built (one
-  that reads pages differently) is left as it is too, and reported the same way. A database a
-  development build from before 0.1.0 made (one with a schema version but without the
-  `application_id` 0.1.0 sets) is built again in one transaction. That keeps the settings, each
-  project's folder (the first of two projects that shared a folder name), the `Projects/` folders
-  used, and the page backups whose vault is known. It loses the search index, which the next
-  operation builds again from the vault, and any backup whose vault it cannot tell.
+  that reads pages differently) is left as it is too, with "This vault index was built by a newer
+  version of Obsidian Vault Memory; update the extension." A database a development build from
+  before 0.1.0 made (one with a schema version but without the `application_id` 0.1.0 sets) is built
+  again in one transaction. That keeps the settings, each project's folder (the first of two
+  projects that shared a folder name), the `Projects/` folders used, and the page backups whose
+  vault is known. It loses the search index, which the next operation builds again from the vault,
+  and any backup whose vault it cannot tell.
 
 ## Known limits
 

@@ -73,7 +73,10 @@ export function isVersionGuardFailure(error: unknown) {
   return error instanceof Error && VERSION_GUARD_FAILURE.test(error.message)
 }
 
-/** Version 1's guard; the same text as the literal 0.1.0 shipped, which the sha256 pin checks. */
+/**
+ * Version 1's guard: the same text as the literal version 1 held before `versionGuard` built it,
+ * which the sha256 pin checks.
+ */
 const VERSION_1_GUARD = versionGuard(0)
 
 /**
