@@ -3,7 +3,8 @@
  * a reason of one line, at most 300 characters, that never holds the vault's own path.
  */
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdir, symlink } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { MemoryProviderRefusedError } from '@openwaggle/extension-sdk'
 import {
   NoteGoneError,
@@ -18,6 +19,8 @@ import {
   NotRegularFileError,
   PageExistsError,
   PageTooLargeError,
+  VAULT_PAGE_MAX_BYTES,
+  vaultFileSystem,
 } from '../main/vault-files.ts'
 import type { VaultNote } from '../main/vault-notes.ts'
 import {
@@ -31,8 +34,13 @@ import { PagePinError } from '../shared/page-file.ts'
 import { PERSONAL, SIGNAL, type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
 const vaults: TestVault[] = []
+const realRename = vaultFileSystem.rename
+const realLstat = vaultFileSystem.lstat
+const TEA = 'OpenWaggle/Prefers tea.md'
 
 afterEach(async () => {
+  vaultFileSystem.rename = realRename
+  vaultFileSystem.lstat = realLstat
   for (const vault of vaults.splice(0)) await vault.cleanup()
 })
 
@@ -40,6 +48,40 @@ async function vaultWith() {
   const vault = await testVault()
   vaults.push(vault)
   return vault
+}
+
+/**
+ * Runs `change` right before the next look at `page` ahead of a write, as a person's change in
+ * the moment between the walk and the write.
+ */
+function beforeNextLook(page: string, change: () => Promise<void>) {
+  const name = `${path.sep}My Vault${path.sep}${path.join(...page.split('/'))}`
+  vaultFileSystem.lstat = async (file) => {
+    if (file.endsWith(name)) {
+      vaultFileSystem.lstat = realLstat
+      await change()
+    }
+    return realLstat(file)
+  }
+}
+
+/** The refusal `write` rejects with, checked to carry an error of `kind` and no vault path. */
+async function refusalOf(
+  vault: TestVault,
+  write: Promise<unknown>,
+  kind: abstract new (...args: never[]) => Error,
+) {
+  const error = await write.then(
+    () => {
+      throw new Error('The write was not refused')
+    },
+    (caught: unknown) => caught,
+  )
+  expect(error).toBeInstanceOf(MemoryProviderRefusedError)
+  const refused = error as MemoryProviderRefusedError
+  expect(refused.cause).toBeInstanceOf(kind)
+  expect(refused.reason).not.toContain(vault.folder)
+  return refused.reason
 }
 
 function heldAt(pagePath: string) {
@@ -146,6 +188,84 @@ describe('a write the provider refuses', () => {
         'Travel.md cannot be pinned. Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change openwaggle in Obsidian instead.',
       ),
     )
+  })
+})
+
+describe('a refusal the provider reaches on its own', () => {
+  it('refuses a new note when another program keeps taking each name it tries', async () => {
+    const vault = await vaultWith()
+    // Each time the finished page is about to take its name, another program writes there first.
+    vaultFileSystem.rename = async (_from, to) => {
+      await writeFile(to, 'Theirs.\n')
+      throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+    }
+
+    const reason = await refusalOf(
+      vault,
+      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' })),
+      PageExistsError,
+    )
+
+    expect(reason).toBe(
+      'Another program kept taking the page name this note needs, so it was not saved. Try again in a moment.',
+    )
+    expect(await vault.pages('OpenWaggle')).toHaveLength(5)
+  })
+
+  it('refuses to correct a note whose page became a link', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.write('Elsewhere.md', await vault.read(TEA))
+    beforeNextLook(TEA, async () => {
+      await rm(vault.file(TEA))
+      await symlink(vault.file('Elsewhere.md'), vault.file(TEA))
+    })
+
+    const reason = await refusalOf(
+      vault,
+      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Green.' })),
+      NotRegularFileError,
+    )
+
+    expect(reason).toBe(
+      `${TEA} is no longer a regular file (it became a link or a folder), so OpenWaggle left it as it is.`,
+    )
+    expect(await vault.read('Elsewhere.md')).not.toContain('Green.')
+  })
+
+  it('refuses to correct a note whose page grew past 2 MB', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    const grown = `${await vault.read(TEA)}${'x'.repeat(VAULT_PAGE_MAX_BYTES)}\n`
+    beforeNextLook(TEA, () => writeFile(vault.file(TEA), grown))
+
+    const reason = await refusalOf(
+      vault,
+      vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Green.' })),
+      PageTooLargeError,
+    )
+
+    expect(reason).toBe(
+      `${TEA} is larger than 2 MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian, then try again.`,
+    )
+    expect(await vault.read(TEA)).toBe(grown)
+  })
+
+  it('refuses to pin a note no longer in the vault', async () => {
+    const vault = await vaultWith()
+    await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea' }))
+    await vault.remove(TEA)
+
+    const reason = await refusalOf(
+      vault,
+      vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
+      NoteGoneError,
+    )
+
+    expect(reason).toBe(
+      'That note is no longer in the vault: its page was removed, renamed or left out since it was read. List or search the notes again.',
+    )
+    expect(await vault.pages()).toEqual([])
   })
 })
 
