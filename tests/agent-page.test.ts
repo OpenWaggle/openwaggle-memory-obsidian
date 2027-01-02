@@ -148,6 +148,43 @@ describe("the agent's page, laid out for Obsidian (decision 24, 2026-12-18)", ()
     expect(rewriteAgentPage(pinned, reading.agent.note, 'pin')).toBe(page)
   })
 
+  it.each([
+    ['a CRLF page', '\r\n'],
+    ['an LF page', '\n'],
+  ])('writes a note whose details hold CRLF over %s in that line break only', (_case, newline) => {
+    const note = writeNote({ id: 'n_3', text: 'Answers in Spanish.', updatedAt: SAVED })
+    const page = serializeAgentPage(note).replaceAll('\n', newline)
+
+    const rewritten = rewriteAgentPage(page, {
+      ...note,
+      details: 'First line.\r\nSecond line.\rThird line.',
+    })
+
+    expect(
+      rewritten.endsWith(
+        ['', 'Answers in Spanish.', '', 'First line.', 'Second line.', 'Third line.', ''].join(
+          newline,
+        ),
+      ),
+    ).toBe(true)
+    expect(rewritten.replaceAll(newline, '')).not.toMatch(/[\r\n]/)
+  })
+
+  it("writes a header of mixed line breaks in its opening fence's", () => {
+    const note = writeNote({ id: 'n_3', text: 'Answers in Spanish.', updatedAt: SAVED })
+    const page = serializeAgentPage(note)
+      .replace('---\n', '---\r\ntags: [language]\n')
+      .replace('memory-id: n_3\n', 'memory-id: n_3\r\n')
+      .replace('memory-saved:', 'title: Spanish\rmemory-saved:')
+
+    const rewritten = rewriteAgentPage(page, { ...note, text: 'Answers in Catalan.' })
+
+    expect(rewritten).toContain(
+      '---\r\ntags: [language]\r\nmemory-id: n_3\r\ntitle: Spanish\r\nmemory-saved:',
+    )
+    expect(rewritten.replaceAll('\r\n', '')).not.toMatch(/[\r\n]/)
+  })
+
   it('moves a page in the earlier layout to this one on a pin, in its own line break', () => {
     const page = EARLIER_PAGE.replaceAll('\n', '\r\n')
     const reading = readVaultPage(page, FILE_TIMES)

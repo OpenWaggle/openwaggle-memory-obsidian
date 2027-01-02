@@ -111,9 +111,16 @@ function propertiesOf(note: AgentNote, environment: string | undefined) {
   return properties
 }
 
+/** `text` with each line break (`\r\n`, or a lone `\r`) as `\n`. */
+function withLineFeeds(text: string) {
+  return text.replaceAll(/\r\n?/gu, '\n')
+}
+
+/** The note's text and details as the page's body, with `\n` line breaks. */
 function bodyOf(note: AgentNote) {
-  const details = note.details?.trim() ?? ''
-  return details === '' ? `${note.text}\n` : `${note.text}\n\n${details}\n`
+  const details = withLineFeeds(note.details ?? '').trim()
+  const text = withLineFeeds(note.text)
+  return details === '' ? `${text}\n` : `${text}\n\n${details}\n`
 }
 
 /** A new page for the agent's note. */
@@ -174,7 +181,8 @@ export function rewriteAgentPage(
 ) {
   const parts = splitHeader(content)
   const newline = parts?.open.endsWith('\r\n') === true ? '\r\n' : '\n'
-  const yamlText = parts?.yaml.replaceAll('\r\n', '\n') ?? ''
+  // One line break throughout the header, whatever mix it had: the opening fence's.
+  const yamlText = withLineFeeds(parts?.yaml ?? '')
   const parsed = parts === null ? null : frontmatterValue(yamlText)
   if (parts === null || parsed === null || !parsed.ok) return serializeAgentPage(note)
   const holdsNote = [AGENT_PAGE_ID, EARLIER_AGENT_PAGE_ID].some(
