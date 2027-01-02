@@ -14,6 +14,7 @@
     "main/activate.ts",
     "main/page-backup.ts",
     "main/projects.ts",
+    "main/refusals.ts",
     "main/vault-files.ts",
     "main/vault-index.ts",
     "main/vault-meaning.ts",

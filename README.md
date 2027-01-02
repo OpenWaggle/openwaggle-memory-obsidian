@@ -21,7 +21,8 @@ model (`sdk.embeddings`).
 
 ## Install
 
-The extension needs an OpenWaggle with extension Memory providers (extension SDK 0.4.0 or later).
+The extension needs an OpenWaggle with extension Memory providers (extension SDK 0.4.0 or later);
+OpenWaggle 1.0.0-beta.59 or later also shows why a change was refused.
 Install it for all projects, as each way below does by default: Settings > Memory lists the
 providers of global extensions only.
 
@@ -243,11 +244,12 @@ asks you before the agent saves a note.
   **Always-loaded limit** in Settings > Memory, and a page that doesn't fit is left out, so raise the
   limit if you pin long pages. OpenWaggle 1.0.0-beta.58 and earlier load only the page's title. The
   agent's own notes load as one line, without their details.
-- **OpenWaggle doesn't show why a change was refused.** When the extension refuses a pin, a correction
-  or a removal, it gives the reason and names the pages, but the current OpenWaggle shows only
-  "Nothing changed: Obsidian vault could not …". The reason is in OpenWaggle's log. The usual causes
-  are two pages with one `memory-id`, a page changed a moment ago, and front matter that can't be
-  changed one line at a time.
+- **OpenWaggle 1.0.0-beta.58 and earlier don't show why a change was refused.** When the
+  extension refuses a pin, a correction or a removal, it gives a one-line reason, naming a page by
+  its path in the vault where you need it to act. OpenWaggle 1.0.0-beta.59 and later show that
+  reason to you and to the agent; earlier versions show only a general "refused" message, with the
+  reason in OpenWaggle's log. The usual causes are two pages with one `memory-id`, a page changed a
+  moment ago, and front matter that can't be changed one line at a time.
 - **Two OpenWaggle processes correcting the same agent page at once.** OpenWaggle may run the
   provider both in the app and in its Session Host. Writes are serialized within one process, two
   new pages never overwrite each other (a new page takes its name first, and only a free one), and a pin
@@ -299,7 +301,7 @@ bun run check        # format, lint, typecheck, build, tests, Node smoke test
 ```
 
 The extension builds against [`@openwaggle/extension-sdk`](https://www.npmjs.com/package/@openwaggle/extension-sdk)
-`^0.4.0` from npm. The bundles include it, so an installed copy needs no `node_modules`, and the
+`^0.5.0` from npm. The bundles include it, so an installed copy needs no `node_modules`, and the
 published package holds the two bundles OpenWaggle runs (`dist/main.mjs`, `dist/settings.js`), the
 TypeScript they are built from (`main/`, `settings/` and `shared/`) so you can read the code you
 installed, the manifest, this README, the license and the changelog. Tests and scripts

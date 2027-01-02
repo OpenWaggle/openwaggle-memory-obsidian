@@ -360,7 +360,9 @@ describe('an agent page that grew past 2 MB since the vault was read', () => {
     // The walk before each write finds the page too large to read, so it holds no note now.
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'n_1', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('The vault holds no note "n_1"')
+    ).rejects.toThrow(
+      'That note is no longer in the vault: its page was removed, renamed or left out since it was read.',
+    )
     await vault.save(writeNote({ id: 'n_1', text: 'Prefers tea', details: 'Earl Grey.' }))
     expect(await vault.read(file)).toBe(grown)
   })
@@ -376,7 +378,9 @@ describe('pinning a page removed since the vault was read', () => {
 
     await expect(
       vault.provider.setLoad({ scope: PERSONAL, id: 'Travel.md', load: 'always', signal: SIGNAL }),
-    ).rejects.toThrow('The vault holds no note "Travel.md"')
+    ).rejects.toThrow(
+      'That note is no longer in the vault: its page was removed, renamed or left out since it was read.',
+    )
     expect(await vault.exists('Travel.md')).toBe(false)
   })
 })

@@ -57,6 +57,28 @@ export class VaultUnavailableError extends Error {
   }
 }
 
+/** What is at a page's path is not a regular file any more (a link or a folder). */
+export class NotRegularFileError extends Error {
+  readonly path: string
+  constructor(pagePath: string) {
+    super(`${pagePath} is not a regular file in the vault.`)
+    this.name = 'NotRegularFileError'
+    this.path = pagePath
+  }
+}
+
+/** A page too large to rewrite, so a rewrite never replaces a page it could not read. */
+export class PageTooLargeError extends Error {
+  readonly path: string
+  constructor(pagePath: string) {
+    super(
+      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
+    )
+    this.name = 'PageTooLargeError'
+    this.path = pagePath
+  }
+}
+
 /** A new page's name is taken by a page written since the folder was read. */
 export class PageExistsError extends Error {
   constructor(pagePath: string) {
@@ -231,7 +253,7 @@ export async function pageStat(root: string, pagePath: string) {
 async function regularFile(root: string, pagePath: string) {
   try {
     const info = await lstat(absolutePath(root, pagePath))
-    if (!info.isFile()) throw new Error(`${pagePath} is not a regular file in the vault.`)
+    if (!info.isFile()) throw new NotRegularFileError(pagePath)
     return info
   } catch (error) {
     if (isNotFound(error)) return null
@@ -257,11 +279,7 @@ export async function readPageFile(root: string, pagePath: string) {
 export async function readPageToRewrite(root: string, pagePath: string) {
   const info = await regularFile(root, pagePath)
   if (info === null) return null
-  if (info.size > VAULT_PAGE_MAX_BYTES) {
-    throw new Error(
-      `${pagePath} is larger than ${String(VAULT_PAGE_MAX_BYTES / 1_048_576)} MB, so OpenWaggle does not rewrite it. Shorten it in Obsidian.`,
-    )
-  }
+  if (info.size > VAULT_PAGE_MAX_BYTES) throw new PageTooLargeError(pagePath)
   return readPageFile(root, pagePath)
 }
 
@@ -288,11 +306,13 @@ function outside(root: string, folder: string) {
 
 /** A write into a folder that is, or lies under, a symbolic link; nothing was written. */
 export class LinkedFolderError extends Error {
+  readonly folder: string
   constructor(folder: string) {
     super(
       `${folder} is a symbolic link or lies under one, so OpenWaggle does not write there: pages written through a link read as your pages. Choose a real folder of the vault for the agent's pages in Settings > Memory.`,
     )
     this.name = 'LinkedFolderError'
+    this.folder = folder
   }
 }
 

@@ -38,6 +38,7 @@ const DELETING = 'removing a note'
 
 /** A save or removal that names a page the user wrote; nothing was written. */
 export class ReadOnlyPageError extends Error {
+  readonly paths: readonly string[]
   constructor(notes: readonly VaultNote[]) {
     const named = notes
       .map((held) => `${held.note.id} (${JSON.stringify(held.note.text)})`)
@@ -46,24 +47,47 @@ export class ReadOnlyPageError extends Error {
       `${named} ${notes.length === 1 ? 'is a page' : 'are pages'} the user wrote in their vault; OpenWaggle never changes or removes them. Save a note of your own instead.`,
     )
     this.name = 'ReadOnlyPageError'
+    this.paths = notes.map((held) => held.page.path)
   }
 }
 
 /** A page changed since the vault was walked, so the write left it as it is. */
 export class PageChangedError extends Error {
+  readonly path: string
+  readonly doing: string
   constructor(pagePath: string, doing: string) {
     super(`${pagePath} changed while OpenWaggle was ${doing}, so it was left as it is; try again.`)
     this.name = 'PageChangedError'
+    this.path = pagePath
+    this.doing = doing
   }
 }
 
 /** A write naming a note ID that more than one page carries; nothing was written. */
 export class SharedIdError extends Error {
+  readonly paths: readonly string[]
   constructor(id: string, paths: readonly string[]) {
     super(
       `${paths.join(', ')} all carry the note ID ${id}, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it, then try again.`,
     )
     this.name = 'SharedIdError'
+    this.paths = paths
+  }
+}
+
+/** A page that cannot be pinned or unpinned, and why (`PagePinError`, the cause). */
+export class PageNotPinnedError extends Error {
+  readonly path: string
+  readonly pinned: boolean
+  readonly why: string
+  constructor(pagePath: string, pinned: boolean, error: PagePinError) {
+    super(`${pagePath} cannot be ${pinned ? 'pinned' : 'unpinned'}. ${error.message}`, {
+      cause: error,
+    })
+    this.name = 'PageNotPinnedError'
+    this.path = pagePath
+    this.pinned = pinned
+    this.why = error.message
   }
 }
 
@@ -375,8 +399,6 @@ export async function setNoteLoad(context: StoreContext, id: string, load: Memor
     return path
   } catch (error) {
     if (!(error instanceof PagePinError)) throw error
-    throw new Error(`${path} cannot be ${pinned ? 'pinned' : 'unpinned'}. ${error.message}`, {
-      cause: error,
-    })
+    throw new PageNotPinnedError(path, pinned, error)
   }
 }

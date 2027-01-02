@@ -360,7 +360,7 @@ describe('two pages with one note ID, as Make a copy or a sync conflict leaves',
     const original = await vault.read(TEA)
 
     await expect(write(vault)).rejects.toThrow(
-      `${TEA}, ${COPY} all carry the note ID n_1, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changes none of them. In Obsidian, delete one of them or remove memory-id from it`,
+      `${TEA} and ${COPY} carry the same note ID, as a copy made in Obsidian or by a sync tool does, so OpenWaggle changed none of them. Delete one copy, or remove memory-id from it in Obsidian, then try again.`,
     )
     expect(await vault.pages()).toEqual([COPY, TEA])
     expect(await vault.read(TEA)).toBe(original)
@@ -372,7 +372,7 @@ describe('two pages with one note ID, as Make a copy or a sync conflict leaves',
 
     await expect(
       vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL }),
-    ).rejects.toThrow('all carry the note ID n_1')
+    ).rejects.toThrow('carry the same note ID')
 
     await vault.write(COPY, (await vault.read(COPY)).replace('memory-id: n_1\n', ''))
     const removed = await vault.provider.delete({ scope: PERSONAL, ids: ['n_1'], signal: SIGNAL })

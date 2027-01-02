@@ -167,15 +167,22 @@ function pagePinnedNow(content: string) {
 function headerProperties(yaml: string) {
   const parsed = frontmatterValue(yaml)
   if (!parsed.ok) {
-    throw new PagePinError(`Its header does not parse as YAML (${parsed.codes.join(', ')}).`)
+    throw new PagePinError(
+      'Its front matter does not parse as YAML. Fix it in Obsidian, then try again.',
+      {
+        cause: new Error(`YAML errors: ${parsed.codes.join(', ')}`),
+      },
+    )
   }
   const { value } = parsed
   if (value === null || value === undefined) {
-    throw new PagePinError('Its header holds no properties, only comments or an empty value.')
+    throw new PagePinError(
+      `Its front matter holds no properties, only comments or an empty value. Change ${LOAD_PROPERTY} in Obsidian instead.`,
+    )
   }
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw new PagePinError(
-      `Its header is ${Array.isArray(value) ? 'a list' : 'one value'}, not properties.`,
+      `Its front matter is ${Array.isArray(value) ? 'a list' : 'one value'}, not properties. Fix it in Obsidian, then try again.`,
     )
   }
   return value
@@ -206,7 +213,7 @@ export function withPagePin(content: string, pinned: boolean) {
   const yaml = spliceFrontmatter(header.yaml, [pinEdit(pinned)])
   if (yaml === null) {
     throw new PagePinError(
-      `Its header is written in a form the pin cannot change without rewriting it, such as {…} or a list; change "${LOAD_PROPERTY}" in Obsidian instead.`,
+      `Its front matter is written in a form the pin cannot change without rewriting it, such as {…} or a list. Change ${LOAD_PROPERTY} in Obsidian instead.`,
     )
   }
   if (!pinned && yaml.trim() === '') return header.rest

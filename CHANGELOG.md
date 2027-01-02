@@ -30,6 +30,9 @@ folder without Obsidian's own `.obsidian` folder is refused.
   asks extensions for a project's notes; the current one uses them for Personal notes only.
 - **Notes open in Obsidian.** Each note links to its page in Obsidian. OpenWaggle asks you once
   before it opens Obsidian links.
+- **A refused change says why.** When the agent can't change a page (one you wrote, one you
+  changed a moment ago, or a note two pages carry), OpenWaggle 1.0.0-beta.59 and later show you
+  and the agent a one-line reason and what to do about it.
 - **Changes you make in Obsidian show up on their own,** within a few seconds. Obsidian doesn't
   need to be running, and no Obsidian plugin is needed.
 
@@ -53,8 +56,8 @@ passage that matched, but not from file and folder names.
 
 ### Known limits
 
-- The current OpenWaggle shows that a change was refused, but not the extension's reason, which is
-  in OpenWaggle's log.
+- OpenWaggle 1.0.0-beta.58 and earlier show only a general "refused" message when the extension
+  refuses a change; the reason is in OpenWaggle's log.
 - If the app and its Session Host correct the same agent page within the same few milliseconds,
   the later correction wins. A pin is never undone by the other process.
 - With Dataview's JavaScript queries or Templater turned on, code the agent writes in its pages

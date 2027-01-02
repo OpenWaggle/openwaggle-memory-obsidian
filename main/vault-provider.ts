@@ -32,6 +32,7 @@ import { ensureProjectFolder, projectFolders, projectRoots, recordProjectRoot } 
 import { openVaultRoot, pageStat, VaultUnavailableError } from './vault-files.ts'
 import { type IndexedPage, VaultIndex } from './vault-index.ts'
 import { createVaultMeaning } from './vault-meaning.ts'
+import { NoteGoneError, refusing } from './refusals.ts'
 import {
   byExpiry,
   type NoteContext,
@@ -402,42 +403,51 @@ export function createVaultProvider(options: VaultProviderOptions) {
         request.movedFrom !== undefined && scopeKey(request.movedFrom) !== scopeKey(request.scope)
           ? request.movedFrom
           : undefined
-      return inVault(
-        movedFrom === undefined ? [request.scope] : [request.scope, movedFrom],
-        request.signal,
-        async (context) => {
-          const store = storeContext(context, request.scope)
-          if (movedFrom !== undefined) {
-            refuseShared(sharedNoteIds(context.pages, context.noteContext, movedFrom), [
-              request.note.id,
-            ])
-          }
-          const moved =
-            movedFrom === undefined
-              ? undefined
-              : notesOf(context, movedFrom).find(
-                  (held) => held.owner === 'agent' && held.note.id === request.note.id,
-                )
-          const outcome = await saveAgentNote(store, request.note, request.replaces ?? [], moved)
-          await wrote(context, outcome.touched)
-          return {
-            note: await noteAfterWrite(context, request.scope, request.note.id),
-            replaced: outcome.replaced,
-          }
-        },
-        true,
+      return refusing(
+        'save',
+        inVault(
+          movedFrom === undefined ? [request.scope] : [request.scope, movedFrom],
+          request.signal,
+          async (context) => {
+            const store = storeContext(context, request.scope)
+            if (movedFrom !== undefined) {
+              refuseShared(sharedNoteIds(context.pages, context.noteContext, movedFrom), [
+                request.note.id,
+              ])
+            }
+            const moved =
+              movedFrom === undefined
+                ? undefined
+                : notesOf(context, movedFrom).find(
+                    (held) => held.owner === 'agent' && held.note.id === request.note.id,
+                  )
+            const outcome = await saveAgentNote(store, request.note, request.replaces ?? [], moved)
+            await wrote(context, outcome.touched)
+            return {
+              note: await noteAfterWrite(context, request.scope, request.note.id),
+              replaced: outcome.replaced,
+            }
+          },
+          true,
+        ),
       )
     },
     delete: (request) =>
-      inVault(
-        [request.scope],
-        request.signal,
-        async (context) => {
-          const outcome = await deleteAgentNotes(storeContext(context, request.scope), request.ids)
-          await wrote(context, outcome.touched)
-          return { deleted: outcome.deleted }
-        },
-        true,
+      refusing(
+        'delete',
+        inVault(
+          [request.scope],
+          request.signal,
+          async (context) => {
+            const outcome = await deleteAgentNotes(
+              storeContext(context, request.scope),
+              request.ids,
+            )
+            await wrote(context, outcome.touched)
+            return { deleted: outcome.deleted }
+          },
+          true,
+        ),
       ),
     listBySourceSession: (request) =>
       inVault(
@@ -466,21 +476,24 @@ export function createVaultProvider(options: VaultProviderOptions) {
         },
       ),
     setLoad: (request) =>
-      inVault(
-        [request.scope],
-        request.signal,
-        async (context) => {
-          const touched = await setNoteLoad(
-            storeContext(context, request.scope),
-            request.id,
-            request.load,
-          )
-          if (touched === null) {
-            throw new Error(`The vault holds no note "${request.id}" in this set of notes.`)
-          }
-          await wrote(context, [touched])
-        },
-        true,
+      refusing(
+        request.load === 'always' ? 'pin' : 'unpin',
+        inVault(
+          [request.scope],
+          request.signal,
+          async (context) => {
+            const touched = await setNoteLoad(
+              storeContext(context, request.scope),
+              request.id,
+              request.load,
+            )
+            if (touched === null) {
+              throw new NoteGoneError(request.id)
+            }
+            await wrote(context, [touched])
+          },
+          true,
+        ),
       ),
     getStatus: async () => {
       try {

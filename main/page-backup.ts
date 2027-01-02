@@ -174,7 +174,7 @@ function utf8Text(bytes: Uint8Array) {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch (error) {
     throw new PagePinError(
-      'Its text is not UTF-8, and writing the pin would change its other characters.',
+      'Its text is not UTF-8, and writing the pin would change its other characters. Change openwaggle in Obsidian instead.',
       { cause: error },
     )
   }
@@ -207,7 +207,9 @@ export async function rewriteUserPage(input: {
 }) {
   const before = await pageStat(input.root, input.path)
   if (before !== null && before.size > VAULT_PAGE_MAX_BYTES) {
-    throw new PagePinError('It is larger than 2 MB, so OpenWaggle does not change it.')
+    throw new PagePinError(
+      'It is larger than 2 MB, so OpenWaggle does not change it. Change openwaggle in Obsidian instead.',
+    )
   }
   const original = await readPageBytes(input.root, input.path)
   if (original === null || before === null) return false
@@ -235,7 +237,7 @@ export async function rewriteUserPage(input: {
   }
   if (!sameStamp(before, await pageStat(input.root, input.path).catch(() => null))) {
     await forget(input)
-    throw new PagePinError('It changed while the pin was being written. Pin it again.')
+    throw new PagePinError('It changed while OpenWaggle was writing the pin. Try again.')
   }
   try {
     await rewritePageInPlace(input.root, input.path, edited, hadByteOrderMark)
