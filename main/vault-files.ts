@@ -12,7 +12,7 @@
  * (`placeNewPage`). A hard link is a regular file, read and written like any page.
  */
 import { randomUUID } from 'node:crypto'
-import type { Stats } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import {
   lstat,
   mkdir,
@@ -444,6 +444,48 @@ async function pageInside(root: string, pagePath: string) {
   return path.join(real, nameOf(pagePath))
 }
 
+/**
+ * A page opened to be written in place (truncated), never through a link: `O_NOFOLLOW` fails the
+ * open when a link took the page's place since it was looked at, where the platform has the flag
+ * (not Windows). Null when the page is gone; `NotRegularFileError` when a link, a folder or
+ * anything but a regular file is there now.
+ */
+async function openPageToWrite(file: string, pagePath: string) {
+  const flags =
+    constants.O_WRONLY |
+    constants.O_TRUNC |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0)
+  const handle = await open(file, flags).catch((error: unknown) => {
+    if (isNotFound(error)) return null
+    // ELOOP for a link (EMLINK on FreeBSD, EFTYPE on NetBSD), EISDIR for a folder.
+    if (['ELOOP', 'EMLINK', 'EFTYPE', 'EISDIR', 'ENXIO'].includes(codeOf(error) ?? '')) {
+      throw new NotRegularFileError(pagePath)
+    }
+    throw error
+  })
+  if (handle === null) return null
+  if (!(await handle.stat()).isFile()) {
+    await handle.close()
+    throw new NotRegularFileError(pagePath)
+  }
+  return handle
+}
+
+/** Writes `data` over the page in place, as `openPageToWrite` opens it; false when it is gone. */
+async function writeInPlace(root: string, pagePath: string, data: string | Uint8Array) {
+  if ((await regularFile(root, pagePath)) === null) return false
+  const handle = await openPageToWrite(await pageInside(root, pagePath), pagePath)
+  if (handle === null) return false
+  try {
+    await handle.writeFile(data)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  return true
+}
+
 /** The page's bytes now, or null when it is gone. */
 export async function readPageBytes(root: string, pagePath: string) {
   if ((await regularFile(root, pagePath)) === null) return null
@@ -460,14 +502,11 @@ export async function rewritePageInPlace(
   content: string,
   hadByteOrderMark: boolean,
 ) {
-  if ((await regularFile(root, pagePath)) === null) return false
-  const file = await pageInside(root, pagePath)
   const text =
     hadByteOrderMark && !content.startsWith(BYTE_ORDER_MARK)
       ? `${BYTE_ORDER_MARK}${content}`
       : content
-  await writeFile(file, text, { encoding: 'utf8', flush: true })
-  return true
+  return writeInPlace(root, pagePath, text)
 }
 
 /**
@@ -475,10 +514,7 @@ export async function rewritePageInPlace(
  * false when the page is gone, and an error when a link or a folder took its place.
  */
 export async function putPageBytes(root: string, pagePath: string, bytes: Uint8Array) {
-  if ((await regularFile(root, pagePath)) === null) return false
-  const file = await pageInside(root, pagePath)
-  await writeFile(file, bytes, { flush: true })
-  return true
+  return writeInPlace(root, pagePath, bytes)
 }
 
 /** Removes a page in the vault; false when it was already gone. */

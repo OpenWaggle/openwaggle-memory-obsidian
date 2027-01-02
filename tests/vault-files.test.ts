@@ -1,12 +1,15 @@
 /** New pages: put in place whole, never over another page, and watched under their own name. */
 import { afterEach, describe, expect, it } from 'bun:test'
 import { watch } from 'node:fs'
-import { realpath, rm, writeFile } from 'node:fs/promises'
+import { readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  NotRegularFileError,
   PageExistsError,
+  putPageBytes,
   removePageFile,
+  rewritePageInPlace,
   vaultFileSystem,
   writePageFile,
 } from '../main/vault-files.ts'
@@ -14,6 +17,7 @@ import { type TestVault, testVault, writeNote } from './support/test-vault.ts'
 
 const TEA = 'OpenWaggle/Prefers tea.md'
 const realRename = vaultFileSystem.rename
+const realLstat = vaultFileSystem.lstat
 const vaults: TestVault[] = []
 
 async function newVault() {
@@ -28,6 +32,7 @@ function heldOpen() {
 
 afterEach(async () => {
   vaultFileSystem.rename = realRename
+  vaultFileSystem.lstat = realLstat
   await Promise.all(vaults.splice(0).map((vault) => vault.cleanup()))
 })
 
@@ -116,5 +121,66 @@ describe('a new page', () => {
       watcher.close()
       await rm(path.join(root, TEA), { force: true })
     }
+  })
+})
+
+/** A link to a file outside the vault takes the page's place right after the look at it. */
+async function linkedAfterTheLook(vault: TestVault) {
+  const outside = path.join(vault.folder, 'outside.md')
+  await writeFile(outside, 'Outside the vault.')
+  await vault.write('Travel.md', 'Window seat.')
+  vaultFileSystem.lstat = async (file) => {
+    const info = await realLstat(file)
+    if (file.endsWith(`${path.sep}Travel.md`)) {
+      vaultFileSystem.lstat = realLstat
+      await rm(file)
+      await symlink(outside, file)
+    }
+    return info
+  }
+  return outside
+}
+
+describe.skipIf(process.platform === 'win32')('a page rewritten in place', () => {
+  it.each([
+    [
+      'rewritePageInPlace',
+      (root: string) => rewritePageInPlace(root, 'Travel.md', 'Pinned.', false),
+    ],
+    [
+      'putPageBytes',
+      (root: string) => putPageBytes(root, 'Travel.md', new TextEncoder().encode('Put back.')),
+    ],
+  ])('by %s never writes through a link that took its place', async (_name, write) => {
+    const vault = await newVault()
+    const root = await realpath(vault.vault)
+    const outside = await linkedAfterTheLook(vault)
+
+    await expect(write(root)).rejects.toBeInstanceOf(NotRegularFileError)
+    expect(await readFile(outside, 'utf8')).toBe('Outside the vault.')
+  })
+
+  it('is false, and creates nothing, when the page went after the look', async () => {
+    const vault = await newVault()
+    const root = await realpath(vault.vault)
+    await vault.write('Travel.md', 'Window seat.')
+    vaultFileSystem.lstat = async (file) => {
+      const info = await realLstat(file)
+      vaultFileSystem.lstat = realLstat
+      await rm(file)
+      return info
+    }
+
+    expect(await rewritePageInPlace(root, 'Travel.md', 'Pinned.', false)).toBe(false)
+    expect(await vault.exists('Travel.md')).toBe(false)
+  })
+
+  it('keeps the same file, writing the new text over the old', async () => {
+    const vault = await newVault()
+    const root = await realpath(vault.vault)
+    await vault.write('Travel.md', 'A much longer text than what replaces it.')
+
+    expect(await rewritePageInPlace(root, 'Travel.md', 'Short.', true)).toBe(true)
+    expect(await vault.read('Travel.md')).toBe('\uFEFFShort.')
   })
 })
