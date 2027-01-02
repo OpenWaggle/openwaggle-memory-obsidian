@@ -249,6 +249,25 @@ async function dumpOf(db: ExtensionSqliteDatabase) {
 }
 
 describe('a database a later release migrated', () => {
+  it('stays usable by the release before it, which opened it first and is still running', async () => {
+    // Every Host skips a version it reads as reached without the write lock, so a running older
+    // release keeps the file a newer one migrated; a later migration is additive for that reason.
+    const created = sqlite()
+    const older = await openVaultDatabase(created)
+    await openVaultDatabase(created, NEXT_MIGRATIONS)
+
+    await older.run("INSERT INTO settings (key, value) VALUES ('vault', '/Users/me/Vault')")
+    await older.run(
+      `INSERT INTO pages (path, path_key, modified_at, created_at, size, kind, load, body)
+        VALUES ('Plan.md', 'plan.md', 1, 1, 1, 'page', 'on-demand', '')`,
+    )
+
+    expect(await userVersion(older)).toBe(2)
+    expect(await older.query('SELECT path, extra FROM pages')).toEqual([
+      { path: 'Plan.md', extra: null },
+    ])
+  })
+
   it('takes its migrations the usual way, dropping nothing when opened again', async () => {
     const created = sqlite()
     const db = await openVaultDatabase(created, NEXT_MIGRATIONS)

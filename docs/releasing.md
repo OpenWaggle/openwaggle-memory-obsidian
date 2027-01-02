@@ -192,6 +192,12 @@ Raise `required_approving_review_count` to 1 once a second maintainer reviews pu
    file another process has migrated meanwhile. An older release refuses a database whose version
    is above its newest migration, says the extension needs an update, and changes nothing in it.
 
+   A new migration must leave the file usable by the release before it, which may still be
+   running: the app and its Session Host each run the extension, and a running release that
+   opened the file before the migration keeps working on it until it restarts. So a migration is
+   additive: it adds tables, nullable columns or indexes, and never drops, renames or retypes
+   what the release before it reads or writes.
+
    A change to how pages are read, cut into passages or searched raises `INDEX_VERSION` in
    `main/vault-index.ts` instead, which empties the index so it is built again from the vault.
 2. Run `bun run check`, open a pull request, and merge it into `main` once CI passes.

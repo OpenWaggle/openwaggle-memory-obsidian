@@ -319,7 +319,10 @@ async function prepareSchema(
   // A newer release may have migrated the file since the state was read. A Host that reads the
   // version under its write lock then applies nothing, and reports the newer version here; an
   // older Host applies version 1, whose guard fails it, and the retry reads the state as newer.
-  // Either way this build never uses, or changes, a schema it does not know.
+  // Either way this open never sets a newer file back. It cannot stop what comes after: every
+  // Host decides to skip a version it reads as reached without the write lock, so a newer release
+  // may migrate the file right after this build opened it, and this build then works on the newer
+  // file until it restarts. Later migrations are additive for that reason (docs/releasing.md).
   if (migrated.currentVersion > newest) throw new NewerVaultDatabaseError(migrated.currentVersion)
 }
 
